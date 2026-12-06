@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     if (!fromWalletId || !toWalletId || fromWalletId === toWalletId) {
       return NextResponse.json({ error: "Select two distinct wallets for transfer" }, { status: 400 });
     }
-    if (isNaN(numAmount) || numAmount <= 0) {
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
       return NextResponse.json({ error: "Amount must be greater than 0" }, { status: 400 });
     }
 
@@ -40,11 +40,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
     }
 
-    const { data: bothWallets } = await supabase
+    const { data: bothWallets, error: fetchErr } = await supabase
       .from("wallets")
       .select("id, name, balance, is_frozen")
       .in("id", [fromWalletId, toWalletId])
       .eq("workspace_id", ws.workspaceId);
+
+    if (fetchErr) {
+      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    }
 
     const fromW = bothWallets?.find((w: any) => w.id === fromWalletId);
     const toW = bothWallets?.find((w: any) => w.id === toWalletId);
@@ -59,18 +63,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Insufficient funds in source wallet" }, { status: 400 });
     }
 
-    await Promise.all([
-      supabase
-        .from("wallets")
-        .update({ balance: Number(fromW.balance) - numAmount, updated_at: new Date().toISOString() })
-        .eq("id", fromWalletId),
-      supabase
-        .from("wallets")
-        .update({ balance: Number(toW.balance) + numAmount, updated_at: new Date().toISOString() })
-        .eq("id", toWalletId),
-    ]);
+    const nowIso = new Date().toISOString();
+    const { error: debitErr } = await supabase
+      .from("wallets")
+      .update({ balance: Number(fromW.balance) - numAmount, updated_at: nowIso })
+      .eq("id", fromWalletId)
+      .eq("workspace_id", ws.workspaceId);
 
-    await supabase.from("transactions").insert({
+    if (debitErr) {
+      return NextResponse.json({ error: debitErr.message }, { status: 500 });
+    }
+
+    const { error: creditErr } = await supabase
+      .from("wallets")
+      .update({ balance: Number(toW.balance) + numAmount, updated_at: nowIso })
+      .eq("id", toWalletId)
+      .eq("workspace_id", ws.workspaceId);
+
+    if (creditErr) {
+      // Rollback debit if credit failed
+      await supabase
+        .from("wallets")
+        .update({ balance: Number(fromW.balance), updated_at: nowIso })
+        .eq("id", fromWalletId)
+        .eq("workspace_id", ws.workspaceId);
+      return NextResponse.json({ error: creditErr.message }, { status: 500 });
+    }
+
+    const { error: txErr } = await supabase.from("transactions").insert({
       workspace_id: ws.workspaceId,
       wallet_id: fromWalletId,
       created_by: ws.userId,
@@ -80,6 +100,10 @@ export async function POST(req: NextRequest) {
       type: "transfer",
       category: "Transfer",
     });
+
+    if (txErr) {
+      return NextResponse.json({ error: txErr.message }, { status: 500 });
+    }
 
     await invalidateWorkspaceWalletCache(ws.workspaceId);
     return NextResponse.json({ persistedInDb: true, configured: true });
