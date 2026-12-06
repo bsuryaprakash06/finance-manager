@@ -23,12 +23,6 @@ const data: WeekColumn[] = [
   { month: "Oct", cat1: 15, cat2: 15, cat3: 15 },
   { month: "Nov", cat1: 25, cat2: 20, cat3: 23 },
   { month: "Dec", cat1: 20, cat2: 20, cat3: 25 },
-  { month: "Jan", cat1: 20, cat2: 20, cat3: 25 },
-  { month: "Feb", cat1: 15, cat2: 15, cat3: 18 },
-  { month: "Mar", cat1: 15, cat2: 10, cat3: 15 },
-  { month: "Apr", cat1: 15, cat2: 15, cat3: 20 },
-  { month: "May", cat1: 20, cat2: 15, cat3: 20 },
-  { month: "Jun", cat1: 15, cat2: 15, cat3: 15 },
 ];
 
 export default function WeeklyExpenses() {
