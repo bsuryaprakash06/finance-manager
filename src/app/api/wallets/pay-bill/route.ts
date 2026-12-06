@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
     const { billId, walletId, billName, billCategory, amount } = body || {};
     const numAmount = Number(amount);
 
-    if (!billId || !walletId || isNaN(numAmount) || numAmount <= 0) {
+    if (!billId || !walletId || !Number.isFinite(numAmount) || numAmount <= 0) {
       return NextResponse.json({ error: "billId, walletId, and positive amount required" }, { status: 400 });
     }
 
@@ -37,13 +37,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
     }
 
-    const { data: wallet } = await supabase
+    const { data: wallet, error: walletFetchErr } = await supabase
       .from("wallets")
       .select("id, name, balance, is_frozen")
       .eq("id", walletId)
       .eq("workspace_id", ws.workspaceId)
       .maybeSingle();
 
+    if (walletFetchErr) {
+      return NextResponse.json({ error: walletFetchErr.message }, { status: 500 });
+    }
     if (!wallet) {
       return NextResponse.json({ error: "Wallet not found" }, { status: 404 });
     }
@@ -55,17 +58,26 @@ export async function POST(req: NextRequest) {
     }
 
     // 1. Deduct wallet & mark bill paid if present in DB
-    await Promise.all([
+    const nowIso = new Date().toISOString();
+    const [walletUpdRes, billUpdRes] = await Promise.all([
       supabase
         .from("wallets")
-        .update({ balance: Number(wallet.balance) - numAmount, updated_at: new Date().toISOString() })
-        .eq("id", walletId),
+        .update({ balance: Number(wallet.balance) - numAmount, updated_at: nowIso })
+        .eq("id", walletId)
+        .eq("workspace_id", ws.workspaceId),
       supabase
         .from("bills")
-        .update({ status: "paid", updated_at: new Date().toISOString() })
+        .update({ status: "paid", updated_at: nowIso })
         .eq("id", billId)
         .eq("workspace_id", ws.workspaceId),
     ]);
+
+    if (walletUpdRes.error) {
+      return NextResponse.json({ error: walletUpdRes.error.message }, { status: 500 });
+    }
+    if (billUpdRes.error) {
+      return NextResponse.json({ error: billUpdRes.error.message }, { status: 500 });
+    }
 
     // 2. Auto-match and increment budget spent_amount by category
     const { data: wsBudgets } = await supabase
@@ -84,17 +96,22 @@ export async function POST(req: NextRequest) {
     });
 
     if (matched) {
-      await supabase
+      const { error: budgetErr } = await supabase
         .from("budgets")
         .update({
           spent_amount: Number(matched.spent_amount) + numAmount,
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         })
-        .eq("id", matched.id);
+        .eq("id", matched.id)
+        .eq("workspace_id", ws.workspaceId);
+
+      if (budgetErr) {
+        return NextResponse.json({ error: budgetErr.message }, { status: 500 });
+      }
     }
 
     // 3. Log expense transaction
-    await supabase.from("transactions").insert({
+    const { error: txErr } = await supabase.from("transactions").insert({
       workspace_id: ws.workspaceId,
       wallet_id: walletId,
       budget_id: matched?.id || null,
@@ -105,6 +122,10 @@ export async function POST(req: NextRequest) {
       type: "expense",
       category: matched?.category || billCategory || "Bills & Utilities",
     });
+
+    if (txErr) {
+      return NextResponse.json({ error: txErr.message }, { status: 500 });
+    }
 
     await invalidateWorkspaceWalletCache(ws.workspaceId);
     return NextResponse.json({ persistedInDb: true, configured: true });
