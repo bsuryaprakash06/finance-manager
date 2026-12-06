@@ -61,7 +61,7 @@ export async function resolveUserWorkspace(
   }
 
   // 3. Auto-create workspace if profile exists without one
-  const { data: createdWs } = await supabase
+  const { data: createdWs, error: createWsErr } = await supabase
     .from("workspaces")
     .insert({
       name: targetWsType === "group_family" ? "Family & Group Workspace" : "Personal Workspace",
@@ -71,13 +71,15 @@ export async function resolveUserWorkspace(
     .select("id")
     .single();
 
-  if (!createdWs) return null;
+  if (createWsErr || !createdWs) return null;
 
-  await supabase.from("workspace_members").insert({
+  const { error: memberErr } = await supabase.from("workspace_members").insert({
     workspace_id: createdWs.id,
     user_id: profile.id,
     role: "owner",
   });
+
+  if (memberErr) return null;
 
   return {
     session,
