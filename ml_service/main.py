@@ -15,9 +15,15 @@ app = FastAPI(
 )
 
 # CORS configuration for Next.js app communication
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -26,10 +32,10 @@ app.add_middleware(
 # Request Models
 class TransactionItem(BaseModel):
     id: Optional[str] = None
-    title: str
+    title: Optional[str] = "Transaction"
     amount: float
     type: str  # 'income' or 'expense'
-    category: str
+    category: Optional[str] = "General"
     date: str  # ISO string or YYYY-MM-DD
 
 class ForecastRequest(BaseModel):
