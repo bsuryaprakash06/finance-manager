@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
     const { walletId, amount, sourceDescription } = body || {};
     const numAmount = Number(amount);
 
-    if (!walletId || isNaN(numAmount) || numAmount <= 0) {
+    if (!walletId || !Number.isFinite(numAmount) || numAmount <= 0) {
       return NextResponse.json({ error: "Valid walletId and positive amount required" }, { status: 400 });
     }
 
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: updErr.message }, { status: 500 });
     }
 
-    await supabase.from("transactions").insert({
+    const { error: txErr } = await supabase.from("transactions").insert({
       workspace_id: ws.workspaceId,
       wallet_id: walletId,
       created_by: ws.userId,
@@ -69,6 +69,10 @@ export async function POST(req: NextRequest) {
       type: "income",
       category: "Deposit",
     });
+
+    if (txErr) {
+      return NextResponse.json({ error: txErr.message }, { status: 500 });
+    }
 
     await invalidateWorkspaceWalletCache(ws.workspaceId);
     return NextResponse.json({ persistedInDb: true, configured: true, newBalance });
