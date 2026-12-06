@@ -30,29 +30,39 @@ export async function GET(req: NextRequest) {
   }
 
   const cacheKey = `cache:wallets:state:${ws.workspaceId}`;
-  const state = await cache.fetchOrSet(
-    cacheKey,
-    async () => {
-      const [walletsRes, txsRes, budgetsRes] = await Promise.all([
-        supabase
-          .from("wallets")
-          .select("*")
-          .eq("workspace_id", ws.workspaceId)
-          .order("created_at", { ascending: true }),
-        supabase
-          .from("transactions")
-          .select("*")
-          .eq("workspace_id", ws.workspaceId)
-          .order("transaction_date", { ascending: false })
-          .limit(40),
-        supabase
-          .from("budgets")
-          .select("*")
-          .eq("workspace_id", ws.workspaceId)
-          .order("created_at", { ascending: true }),
-      ]);
+  try {
+    const state = await cache.fetchOrSet(
+      cacheKey,
+      async () => {
+        const [walletsRes, txsRes, budgetsRes] = await Promise.all([
+          supabase
+            .from("wallets")
+            .select("*")
+            .eq("workspace_id", ws.workspaceId)
+            .order("created_at", { ascending: true }),
+          supabase
+            .from("transactions")
+            .select("*")
+            .eq("workspace_id", ws.workspaceId)
+            .order("transaction_date", { ascending: false })
+            .limit(40),
+          supabase
+            .from("budgets")
+            .select("*")
+            .eq("workspace_id", ws.workspaceId)
+            .order("created_at", { ascending: true }),
+        ]);
 
-      return {
+        if (walletsRes.error || txsRes.error || budgetsRes.error) {
+          throw new Error(
+            walletsRes.error?.message ||
+              txsRes.error?.message ||
+              budgetsRes.error?.message ||
+              "Failed to load workspace data"
+          );
+        }
+
+        return {
         wallets: (walletsRes.data || []).map((w: any) => ({
           id: w.id,
           name: w.name,
@@ -93,13 +103,19 @@ export async function GET(req: NextRequest) {
       };
     },
     180
-  );
+    );
 
-  return NextResponse.json({
-    configured: true,
-    workspaceId: ws.workspaceId,
-    ...state,
-  });
+    return NextResponse.json({
+      configured: true,
+      workspaceId: ws.workspaceId,
+      ...state,
+    });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: err?.message || "Failed to load workspace data" },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -130,13 +146,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
     }
 
+    const allowedTypes = new Set(["bank", "card", "wallet", "investment"]);
+    const safeType = allowedTypes.has(type) ? type : "bank";
+    const parsedBalance = balance === undefined || balance === null || balance === "" ? 0 : Number(balance);
+    if (!Number.isFinite(parsedBalance) || parsedBalance < 0) {
+      return NextResponse.json({ error: "Initial balance must be a non-negative number" }, { status: 400 });
+    }
+
     const { data, error } = await supabase
       .from("wallets")
       .insert({
         workspace_id: ws.workspaceId,
         name: name.trim(),
-        type: type || "bank",
-        balance: Number(balance) || 0,
+        type: safeType,
+        balance: parsedBalance,
         color: color || "#00c957",
         icon_name: iconName || "bank",
         is_default: false,
@@ -202,14 +225,19 @@ export async function PATCH(req: NextRequest) {
     if (typeof isFrozen === "boolean") updates.is_frozen = isFrozen;
     if (typeof name === "string" && name.trim()) updates.name = name.trim();
 
-    const { error } = await supabase
+    const { data: updatedWallet, error } = await supabase
       .from("wallets")
       .update(updates)
       .eq("id", walletId)
-      .eq("workspace_id", ws.workspaceId);
+      .eq("workspace_id", ws.workspaceId)
+      .select("id")
+      .maybeSingle();
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    if (!updatedWallet) {
+      return NextResponse.json({ error: "Wallet not found" }, { status: 404 });
     }
 
     await invalidateWorkspaceWalletCache(ws.workspaceId);
