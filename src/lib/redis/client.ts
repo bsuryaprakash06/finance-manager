@@ -1,12 +1,11 @@
 /**
- * In-Memory Cache for Rate Limiting & Caching (3-User Scale)
+ * Unified Cache & Rate Limiting Client
  *
- * No external Redis required — uses globalThis Map with TTL.
- * Perfect for small-scale deployments (3-10 users).
- * Persists across hot reloads in development via globalThis.
+ * Uses Upstash Redis REST API when UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN
+ * are configured (recommended for multi-instance / Vercel serverless deployments),
+ * and seamlessly falls back to an in-memory TTL Map for local / single-node setups.
  */
 
-// Fixed-window in-memory cache (persisted on globalThis across route chunks)
 class MemoryCache {
   private store = new Map<string, { value: any; expiresAt: number }>();
 
@@ -70,7 +69,6 @@ class MemoryCache {
   }
 }
 
-// Persist cache across hot reloads in development
 const globalForCache = globalThis as unknown as {
   __FINANCE_MEMORY_CACHE__?: MemoryCache;
 };
@@ -78,30 +76,93 @@ const globalForCache = globalThis as unknown as {
 const memoryCache = globalForCache.__FINANCE_MEMORY_CACHE__ ?? new MemoryCache();
 globalForCache.__FINANCE_MEMORY_CACHE__ = memoryCache;
 
-/**
- * Unified cache interface — in-memory only for 3-user scale
- *
- * Features:
- * - Rate limiting with TTL-based windows
- * - Caching with configurable TTL
- * - fetchOrSet pattern for cache-aside
- * - Zero external dependencies
- */
+function getUpstashConfig(): { url: string; token: string } | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (
+    !url ||
+    !token ||
+    url.includes("your-upstash-redis") ||
+    url.includes("your-redis-url") ||
+    token.includes("your-upstash-redis") ||
+    token.includes("your-redis-token")
+  ) {
+    return null;
+  }
+  return { url: url.replace(/\/+$/, ""), token };
+}
+
+async function upstashCommand(parts: (string | number)[]): Promise<any> {
+  const cfg = getUpstashConfig();
+  if (!cfg) return undefined;
+
+  const res = await fetch(`${cfg.url}/pipeline`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify([parts]),
+    signal: AbortSignal.timeout(2500),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Upstash REST error: ${res.status}`);
+  }
+  const data = await res.json();
+  if (Array.isArray(data) && data[0]?.error) {
+    throw new Error(String(data[0].error));
+  }
+  return Array.isArray(data) ? data[0]?.result : undefined;
+}
+
 export const cache = {
-  /** Returns the backend mode — always "memory" for this scale */
-  async getBackendMode(): Promise<"memory"> {
-    return "memory";
+  /** Returns active backend mode ("upstash" or "memory") */
+  async getBackendMode(): Promise<"upstash" | "memory"> {
+    return getUpstashConfig() ? "upstash" : "memory";
   },
 
   async get<T>(key: string): Promise<T | null> {
+    if (getUpstashConfig()) {
+      try {
+        const raw = await upstashCommand(["GET", key]);
+        if (raw === null || raw === undefined) return null;
+        if (typeof raw === "string") {
+          try {
+            return JSON.parse(raw) as T;
+          } catch {
+            return raw as unknown as T;
+          }
+        }
+        return raw as T;
+      } catch {
+        // fallback to memoryCache
+      }
+    }
     return memoryCache.get<T>(key);
   },
 
   async set(key: string, value: any, ttlSeconds: number = 300): Promise<void> {
+    if (getUpstashConfig()) {
+      try {
+        await upstashCommand(["SET", key, JSON.stringify(value), "EX", Math.max(1, Math.floor(ttlSeconds))]);
+        return;
+      } catch {
+        // fallback to memoryCache
+      }
+    }
     await memoryCache.set(key, value, { ex: ttlSeconds });
   },
 
   async del(key: string): Promise<void> {
+    if (getUpstashConfig()) {
+      try {
+        await upstashCommand(["DEL", key]);
+        return;
+      } catch {
+        // fallback to memoryCache
+      }
+    }
     await memoryCache.del(key);
   },
 
@@ -119,14 +180,48 @@ export const cache = {
     key: string,
     windowSeconds: number = 900
   ): Promise<{ count: number; ttlSeconds: number }> {
+    if (getUpstashConfig()) {
+      try {
+        const count = Number(await upstashCommand(["INCR", key])) || 1;
+        let ttl = Number(await upstashCommand(["TTL", key]));
+        if (count === 1 || ttl < 0) {
+          await upstashCommand(["EXPIRE", key, windowSeconds]);
+          ttl = windowSeconds;
+        }
+        return { count, ttlSeconds: Math.max(1, ttl) };
+      } catch {
+        // fallback to memoryCache
+      }
+    }
     return memoryCache.incrWithWindow(key, windowSeconds);
   },
 
   async extendRateLimitTTL(key: string, newWindowSeconds: number): Promise<void> {
+    if (getUpstashConfig()) {
+      try {
+        await upstashCommand(["EXPIRE", key, newWindowSeconds]);
+        return;
+      } catch {
+        // fallback
+      }
+    }
     await memoryCache.expire(key, newWindowSeconds);
   },
 
   async getRateLimitStatus(key: string): Promise<{ count: number; ttlSeconds: number }> {
+    if (getUpstashConfig()) {
+      try {
+        const [rawCount, rawTtl] = await Promise.all([
+          upstashCommand(["GET", key]),
+          upstashCommand(["TTL", key]),
+        ]);
+        const count = Number(rawCount) || 0;
+        const ttl = Number(rawTtl);
+        return { count, ttlSeconds: ttl > 0 ? ttl : 0 };
+      } catch {
+        // fallback
+      }
+    }
     const val = await memoryCache.get<number>(key);
     const ttl = await memoryCache.ttl(key);
     return {
