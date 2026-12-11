@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useCurrency } from "@/context/CurrencyContext";
 
 interface MonthData {
   month: string;
@@ -19,9 +20,12 @@ const data: MonthData[] = [
   { month: "Aug", income: 5.8, expenses: 4.5 },
   { month: "Sep", income: 7.9, expenses: 6.8 },
   { month: "Oct", income: 3.6, expenses: 2.6 },
+  { month: "Nov", income: 6.4, expenses: 4.9 },
+  { month: "Dec", income: 7.1, expenses: 5.2 },
 ];
 
 export default function IncomeVsExpenses() {
+  const { currencySymbol } = useCurrency();
   const [hovered, setHovered] = useState<{ month: string; income: number; expenses: number } | null>(null);
   const [mounted, setMounted] = useState(false);
 
@@ -56,9 +60,13 @@ export default function IncomeVsExpenses() {
         </h2>
         {hovered && (
           <div className="text-[11px] flex items-center gap-2 animate-in fade-in-0 duration-200">
-            <span className="text-[#00c957] font-semibold">{hovered.month} Inc: ${hovered.income}k</span>
+            <span className="text-[#00c957] font-semibold">
+              {hovered.month} Inc: {currencySymbol}{hovered.income}k
+            </span>
             <span className="text-muted-foreground">|</span>
-            <span className="text-[#a4b8ab] font-semibold">Exp: ${hovered.expenses}k</span>
+            <span className="text-[#a4b8ab] font-semibold">
+              Exp: {currencySymbol}{hovered.expenses}k
+            </span>
           </div>
         )}
       </div>

@@ -1,8 +1,11 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
+import { useFinanceData } from "@/context/FinanceDataContext";
 
-interface GoalItem {
+interface DisplayGoal {
   id: string;
   name: string;
   percentage: number;
@@ -10,38 +13,7 @@ interface GoalItem {
   trackColor: string;
 }
 
-const goals: GoalItem[] = [
-  {
-    id: "vacation",
-    name: "Vacation",
-    percentage: 80,
-    strokeColor: "#f43f5e",
-    trackColor: "#2a121a",
-  },
-  {
-    id: "gift",
-    name: "Gift",
-    percentage: 90,
-    strokeColor: "#00c957",
-    trackColor: "#0d2214",
-  },
-  {
-    id: "new-car",
-    name: "New Car",
-    percentage: 95,
-    strokeColor: "#0ea5e9",
-    trackColor: "#0c1f2e",
-  },
-  {
-    id: "laptop",
-    name: "Laptop",
-    percentage: 99,
-    strokeColor: "#facc15",
-    trackColor: "#26200a",
-  },
-];
-
-function CircularGauge({ goal }: { goal: GoalItem }) {
+function CircularGauge({ goal }: { goal: DisplayGoal }) {
   const [animated, setAnimated] = useState(false);
   const [currentVal, setCurrentVal] = useState(0);
 
@@ -52,17 +24,20 @@ function CircularGauge({ goal }: { goal: GoalItem }) {
   const targetOffset = circumference - (goal.percentage / 100) * circumference;
 
   useEffect(() => {
-    // Delay animation slightly for smooth page entrance
     const timer = setTimeout(() => {
       setAnimated(true);
     }, 150);
 
-    // Smooth counter animation
     let start = 0;
-    const duration = 1500;
+    const duration = 900;
     const stepTime = 25;
     const steps = duration / stepTime;
     const increment = goal.percentage / steps;
+
+    if (goal.percentage === 0) {
+      setCurrentVal(0);
+      return () => clearTimeout(timer);
+    }
 
     const counterInterval = setInterval(() => {
       start += increment;
@@ -81,7 +56,7 @@ function CircularGauge({ goal }: { goal: GoalItem }) {
   }, [goal.percentage]);
 
   return (
-    <div className="flex flex-col items-center justify-center p-2 group cursor-pointer">
+    <Link href="/goals" className="flex flex-col items-center justify-center p-2 group cursor-pointer">
       <div className="relative w-24 h-24 flex items-center justify-center">
         <svg
           width={size}
@@ -89,15 +64,12 @@ function CircularGauge({ goal }: { goal: GoalItem }) {
           viewBox={`0 0 ${size} ${size}`}
           className="transform -rotate-90 select-none"
         >
-          {/* Inner solid circular disc - contains White Color inside the bar in Light Mode */}
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius - strokeWidth / 2}
             className="fill-white dark:fill-transparent transition-colors"
           />
-
-          {/* Background Track Ring */}
           <circle
             cx={size / 2}
             cy={size / 2}
@@ -107,7 +79,6 @@ function CircularGauge({ goal }: { goal: GoalItem }) {
             className="saving-goal-track stroke-[#f1f5f9] dark:stroke-inherit transition-colors"
             strokeWidth={strokeWidth}
           />
-          {/* Active Animated Progress Ring */}
           <circle
             cx={size / 2}
             cy={size / 2}
@@ -119,12 +90,11 @@ function CircularGauge({ goal }: { goal: GoalItem }) {
             strokeDashoffset={animated ? targetOffset : circumference}
             strokeLinecap="round"
             style={{
-              transition: "stroke-dashoffset 1.8s cubic-bezier(0.25, 1, 0.5, 1)",
+              transition: "stroke-dashoffset 1.4s cubic-bezier(0.25, 1, 0.5, 1)",
             }}
           />
         </svg>
 
-        {/* Center Animated Percentage */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
             {currentVal}%
@@ -132,22 +102,44 @@ function CircularGauge({ goal }: { goal: GoalItem }) {
         </div>
       </div>
 
-      <span className="text-xs font-medium text-muted-foreground mt-2 group-hover:text-white transition-colors">
+      <span className="text-xs font-medium text-muted-foreground mt-2 group-hover:text-white transition-colors truncate max-w-[110px]">
         {goal.name}
       </span>
-    </div>
+    </Link>
   );
 }
 
 export default function SavingGoals() {
+  const { goals } = useFinanceData();
+
+  const displayGoals: DisplayGoal[] = goals.slice(0, 4).map((g) => {
+    const pct = g.target > 0 ? Math.min(100, Math.round((g.current / g.target) * 100)) : 0;
+    return {
+      id: g.id,
+      name: g.name,
+      percentage: pct,
+      strokeColor: g.color || "#00c957",
+      trackColor: "#0d2214",
+    };
+  });
+
   return (
     <div className="bg-black border border-white/[0.08] rounded-3xl p-6 hover:border-white/20 transition-all h-full flex flex-col justify-between shadow-sm">
-      <h2 className="text-base font-bold text-white mb-3 tracking-tight">
-        Saving Goals
-      </h2>
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-base font-bold text-white tracking-tight">
+          Saving Goals
+        </h2>
+        <Link
+          href="/goals"
+          className="text-xs text-[#00c957] hover:underline flex items-center gap-0.5 font-medium transition-colors"
+        >
+          <span>Manage</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </Link>
+      </div>
 
       <div className="grid grid-cols-2 gap-4 py-2 my-auto">
-        {goals.map((goal) => (
+        {displayGoals.map((goal) => (
           <CircularGauge key={goal.id} goal={goal} />
         ))}
       </div>

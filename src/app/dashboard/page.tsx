@@ -30,7 +30,29 @@ import {
 
 export default function DashboardPage() {
   const { currencySymbol } = useCurrency();
-  const { user, accountType, demoSubMode, switchDemoSubMode, logout } = useAuth();
+  const { accountType, demoSubMode, switchDemoSubMode } = useAuth();
+  const {
+    totalWalletsBalance,
+    personalLiquidFunds,
+    totalBudgetAllocated,
+    totalBudgetSpent,
+    walletTransactions,
+    totalUpcomingBills,
+  } = useFinanceData();
+
+  const totalIncome = walletTransactions
+    .filter((tx) => tx.txType === "income" || (!tx.isExpense && tx.txType !== "transfer"))
+    .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+
+  const totalExpenseTx = walletTransactions
+    .filter((tx) => tx.isExpense || tx.txType === "expense")
+    .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+
+  const netPeriodChange = totalIncome - totalExpenseTx;
+  const budgetUsedPct =
+    totalBudgetAllocated > 0
+      ? ((totalBudgetSpent / totalBudgetAllocated) * 100).toFixed(1)
+      : "0.0";
 
   return (
     <div className="min-h-screen bg-background text-foreground flex">
@@ -120,7 +142,7 @@ export default function DashboardPage() {
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-white">Individual Financial Workspace</span>
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">Individual Financial Workspace</span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#00c957]/20 text-[#00c957]">
                       Personal
                     </span>
@@ -161,37 +183,37 @@ export default function DashboardPage() {
             <div className="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-5">
               <StatCard
                 title={accountType === "group_family" ? "Combined Family Balance" : "Total Balance"}
-                amount={`${currencySymbol}432,568`}
+                amount={`${currencySymbol}${Math.round(totalWalletsBalance).toLocaleString()}`}
                 percentage="3.12%"
                 isPositive={true}
-                comparisonText={`Last month ${currencySymbol}28,940`}
+                comparisonText={`Liquid funds ${currencySymbol}${Math.round(personalLiquidFunds).toLocaleString()}`}
                 bars={[30, 48, 38, 62, 45, 78, 58, 85, 68, 90, 75, 95, 80, 100]}
                 barColor="green"
               />
               <StatCard
-                title="Total Period Change"
-                amount={`${currencySymbol}245,860`}
-                percentage="1.98%"
-                isPositive={true}
-                comparisonText={`Last month ${currencySymbol}21,230`}
+                title="Net Cash Flow"
+                amount={`${netPeriodChange < 0 ? "-" : ""}${currencySymbol}${Math.round(Math.abs(netPeriodChange)).toLocaleString()}`}
+                percentage={`${budgetUsedPct}%`}
+                isPositive={netPeriodChange >= 0}
+                comparisonText={`Budget spent ${currencySymbol}${Math.round(totalBudgetSpent).toLocaleString()}`}
                 bars={[25, 42, 32, 52, 42, 65, 48, 78, 62, 85, 70, 92, 100]}
-                barColor="green"
+                barColor={netPeriodChange >= 0 ? "green" : "red"}
               />
               <StatCard
                 title="Total Period Expenses"
-                amount={`${currencySymbol}2,530`}
+                amount={`${currencySymbol}${Math.round(totalExpenseTx).toLocaleString()}`}
                 percentage="4.78%"
                 isPositive={false}
-                comparisonText={`Last month ${currencySymbol}26,340`}
+                comparisonText={`Upcoming bills ${currencySymbol}${Math.round(totalUpcomingBills).toLocaleString()}`}
                 bars={[100, 88, 92, 76, 82, 66, 72, 52, 58, 46, 42, 32, 25]}
                 barColor="red"
               />
               <StatCard
                 title={accountType === "group_family" ? "Household Inflow" : "Total Period Income"}
-                amount={`${currencySymbol}24,560`}
+                amount={`${currencySymbol}${Math.round(totalIncome).toLocaleString()}`}
                 percentage="2.84%"
                 isPositive={true}
-                comparisonText={`Last month ${currencySymbol}23,890`}
+                comparisonText={`Allocated ${currencySymbol}${Math.round(totalBudgetAllocated).toLocaleString()}`}
                 bars={[32, 52, 42, 72, 58, 78, 64, 88, 72, 92, 78, 96, 100]}
                 barColor="green"
               />
