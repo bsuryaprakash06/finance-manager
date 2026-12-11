@@ -116,7 +116,11 @@ export default function UpcomingBillsPage() {
     }
     setBillType(bill.type);
     if (bill.period) setPeriod(bill.period);
-    setSpecificDueDate(bill.rawDate);
+    if (bill.rawDate) {
+      setSpecificDueDate(bill.rawDate);
+      const parsedDay = new Date(bill.rawDate).getUTCDate();
+      if (!isNaN(parsedDay)) setDueDayOfMonth(String(parsedDay));
+    }
     setPaymentMethod(bill.paymentMethod);
     setFormSuccess(false);
     setIsAddModalOpen(true);
@@ -138,6 +142,14 @@ export default function UpcomingBillsPage() {
     setIsAddModalOpen(true);
   };
 
+  const getOrdinalSuffix = (day: number) => {
+    if (day >= 11 && day <= 13) return "th";
+    if (day % 10 === 1) return "st";
+    if (day % 10 === 2) return "nd";
+    if (day % 10 === 3) return "rd";
+    return "th";
+  };
+
   const handleSaveBill = (e: React.FormEvent) => {
     e.preventDefault();
     if (!billName || !amount) return;
@@ -145,14 +157,31 @@ export default function UpcomingBillsPage() {
     const finalCategory = categoryMode === "custom" && customCategory ? customCategory : category;
 
     let formattedDueDate = "";
+    let resolvedRawDate = specificDueDate;
+
     if (billType === "periodic") {
       if (period === "month") {
-        formattedDueDate = `${dueDayOfMonth}th of every month`;
+        const dayNum = Math.max(1, Math.min(31, parseInt(dueDayOfMonth, 10) || 1));
+        formattedDueDate = `${dayNum}${getOrdinalSuffix(dayNum)} of every month`;
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = now.getMonth();
+        const daysInCurrentMonth = new Date(year, month + 1, 0).getDate();
+        const clampedDay = Math.min(dayNum, daysInCurrentMonth);
+        const target = new Date(Date.UTC(year, month, clampedDay));
+        if (target.getTime() < Date.UTC(year, month, now.getDate())) {
+          const nextDaysInMonth = new Date(year, month + 2, 0).getDate();
+          resolvedRawDate = new Date(Date.UTC(year, month + 1, Math.min(dayNum, nextDaysInMonth)))
+            .toISOString()
+            .slice(0, 10);
+        } else {
+          resolvedRawDate = target.toISOString().slice(0, 10);
+        }
       } else {
         const d = new Date(specificDueDate);
         const monthName = d.toLocaleString("default", { month: "short" });
         const day = d.getDate();
-        formattedDueDate = `${monthName} ${day}th every year`;
+        formattedDueDate = `${monthName} ${day}${getOrdinalSuffix(day)} every year`;
       }
     } else {
       const d = new Date(specificDueDate);
@@ -167,7 +196,7 @@ export default function UpcomingBillsPage() {
         type: billType,
         period: billType === "periodic" ? period : undefined,
         dueDate: formattedDueDate,
-        rawDate: specificDueDate,
+        rawDate: resolvedRawDate,
         paymentMethod,
       });
     } else {
@@ -178,7 +207,7 @@ export default function UpcomingBillsPage() {
         type: billType,
         period: billType === "periodic" ? period : undefined,
         dueDate: formattedDueDate,
-        rawDate: specificDueDate,
+        rawDate: resolvedRawDate,
         paymentMethod,
         status: "unpaid",
         iconName: billType === "periodic" ? "energy" : "bill",
