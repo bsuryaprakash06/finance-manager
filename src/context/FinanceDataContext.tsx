@@ -154,15 +154,20 @@ export function getFinanceIcon(name?: string) {
   return iconMap[name];
 }
 
-// Current system reference date — uses actual current date in production
-// For consistent testing, you can override via localStorage: localStorage.setItem('CURRENT_DATE_REF', '2026-11-23')
-export const CURRENT_DATE_REF = (() => {
+// Current system reference date — dynamic today string (with optional test override)
+export function getReferenceDate(): string {
   if (typeof window !== "undefined") {
-    const override = localStorage.getItem("CURRENT_DATE_REF");
-    if (override) return override;
+    try {
+      const override = localStorage.getItem("CURRENT_DATE_REF");
+      if (override) return override;
+    } catch {
+      // ignore
+    }
   }
   return new Date().toISOString().split("T")[0];
-})();
+}
+
+export const CURRENT_DATE_REF = new Date().toISOString().split("T")[0];
 
 export function calculateBillDynamicStatus(bill: BillItem): {
   status: "paid" | "overdue" | "due_soon" | "upcoming";
@@ -173,7 +178,7 @@ export function calculateBillDynamicStatus(bill: BillItem): {
     return { status: "paid", diffDays: 0, dynamicLabel: "Paid & Settled" };
   }
 
-  const today = new Date(CURRENT_DATE_REF);
+  const today = new Date(getReferenceDate());
   const target = new Date(bill.rawDate);
   const diffTime = target.getTime() - today.getTime();
   const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -653,7 +658,7 @@ const STORAGE_GOALS_KEY = "finance_app_goals_v2";
 // ==========================================
 
 export function FinanceDataProvider({ children }: { children: ReactNode }) {
-  const { user, accountType } = useAuth();
+  const { user, accountType, demoSubMode } = useAuth();
   const [backendConnected, setBackendConnected] = useState(false);
   const [budgets, setBudgets] = useState<BudgetCategory[]>(INITIAL_BUDGETS);
   const [bills, setBills] = useState<BillItem[]>(INITIAL_BILLS);
@@ -662,145 +667,152 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
   const [wallets, setWallets] = useState<WalletAccount[]>(INITIAL_WALLETS);
   const [activeWalletId, setActiveWalletId] = useState<string>("w-city-bank");
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>(INITIAL_WALLET_TXS);
-  const [isHydrated, setIsHydrated] = useState(false);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
 
   const canSyncBackend = Boolean(user?.isLoggedIn && accountType !== "demo");
+  const storageScope =
+    accountType === "demo" ? `demo_${demoSubMode}` : `${accountType}_${user?.email || "local"}`;
+  const scopedKey = (base: string) => `${base}:${storageScope}`;
 
-  // Sync from Supabase backend via authenticated Next.js API when signed in as owner/family
+  // Hydrate scoped localStorage first, then overlay authenticated Supabase backend data
   useEffect(() => {
+    let cancelled = false;
+    setLoadedScope(null);
+
+    const readScoped = <T,>(baseKey: string, fallback: T): T => {
+      try {
+        const raw = localStorage.getItem(scopedKey(baseKey));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed as T;
+        }
+      } catch {
+        // fallback
+      }
+      return fallback;
+    };
+
+    const localBudgets = readScoped(STORAGE_BUDGETS_KEY, INITIAL_BUDGETS);
+    const localBills = readScoped(STORAGE_BILLS_KEY, INITIAL_BILLS);
+    const localLoans = readScoped(STORAGE_LOANS_KEY, INITIAL_LOANS);
+    const localWallets = readScoped(STORAGE_WALLETS_KEY, INITIAL_WALLETS);
+    const localTxs = readScoped(STORAGE_WALLET_TXS_KEY, INITIAL_WALLET_TXS);
+    const localGoals = readScoped(STORAGE_GOALS_KEY, INITIAL_GOALS);
+
+    setBudgets(localBudgets);
+    setBills(localBills);
+    setLoans(localLoans);
+    setWallets(localWallets);
+    setActiveWalletId(localWallets[0]?.id || "w-city-bank");
+    setWalletTransactions(localTxs);
+    setGoals(localGoals);
+
     if (!canSyncBackend) {
       setBackendConnected(false);
+      setLoadedScope(storageScope);
       return;
     }
 
-    let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/wallets", { cache: "no-store" });
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        if (data?.configured) {
-          setBackendConnected(true);
-          if (Array.isArray(data.wallets) && data.wallets.length > 0) {
-            setWallets(data.wallets);
-            setActiveWalletId(data.wallets[0].id);
+        const [walletsRes, billsRes, loansRes, goalsRes] = await Promise.all([
+          fetch("/api/wallets", { cache: "no-store" }),
+          fetch("/api/bills", { cache: "no-store" }),
+          fetch("/api/loans", { cache: "no-store" }),
+          fetch("/api/goals", { cache: "no-store" }),
+        ]);
+        if (cancelled) return;
+
+        if (walletsRes.ok) {
+          const data = await walletsRes.json();
+          if (data?.configured) {
+            setBackendConnected(true);
+            if (Array.isArray(data.wallets) && data.wallets.length > 0) {
+              setWallets(data.wallets);
+              setActiveWalletId(data.wallets[0].id);
+            }
+            if (Array.isArray(data.transactions) && data.transactions.length > 0) {
+              setWalletTransactions(data.transactions);
+            }
+            if (Array.isArray(data.budgets) && data.budgets.length > 0) {
+              setBudgets(data.budgets);
+            }
           }
-          if (Array.isArray(data.transactions) && data.transactions.length > 0) {
-            setWalletTransactions(data.transactions);
+        }
+        if (billsRes.ok) {
+          const bData = await billsRes.json();
+          if (Array.isArray(bData?.bills) && bData.bills.length > 0) {
+            setBills(bData.bills);
           }
-          if (Array.isArray(data.budgets) && data.budgets.length > 0) {
-            setBudgets(data.budgets);
+        }
+        if (loansRes.ok) {
+          const lData = await loansRes.json();
+          if (Array.isArray(lData?.loans) && lData.loans.length > 0) {
+            setLoans(lData.loans);
+          }
+        }
+        if (goalsRes.ok) {
+          const gData = await goalsRes.json();
+          if (Array.isArray(gData?.goals) && gData.goals.length > 0) {
+            setGoals(gData.goals);
           }
         }
       } catch (e) {
-        console.warn("Backend wallet sync fallback to local cache:", e);
+        console.warn("Backend sync fallback to local cache:", e);
+      } finally {
+        if (!cancelled) {
+          setLoadedScope(storageScope);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [canSyncBackend, accountType]);
+  }, [canSyncBackend, storageScope]);
 
-  // Load from localStorage upon mount
+  // Save to scoped localStorage when state changes (only after current scope has hydrated)
   useEffect(() => {
+    if (loadedScope !== storageScope) return;
     try {
-      const storedBudgets = localStorage.getItem(STORAGE_BUDGETS_KEY);
-      if (storedBudgets) {
-        const parsed = JSON.parse(storedBudgets);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setBudgets(parsed);
-        }
-      }
-
-      const storedBills = localStorage.getItem(STORAGE_BILLS_KEY);
-      if (storedBills) {
-        const parsed = JSON.parse(storedBills);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setBills(parsed);
-        }
-      }
-
-      const storedLoans = localStorage.getItem(STORAGE_LOANS_KEY);
-      if (storedLoans) {
-        const parsed = JSON.parse(storedLoans);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setLoans(parsed);
-        }
-      }
-
-      const storedWallets = localStorage.getItem(STORAGE_WALLETS_KEY);
-      if (storedWallets) {
-        const parsed = JSON.parse(storedWallets);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setWallets(parsed);
-        }
-      }
-
-      const storedTxs = localStorage.getItem(STORAGE_WALLET_TXS_KEY);
-      if (storedTxs) {
-        const parsed = JSON.parse(storedTxs);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setWalletTransactions(parsed);
-        }
-      }
-
-      const storedGoals = localStorage.getItem(STORAGE_GOALS_KEY);
-      if (storedGoals) {
-        const parsed = JSON.parse(storedGoals);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setGoals(parsed);
-        }
-      }
-    } catch {
-      // fallback to initial
-    } finally {
-      setIsHydrated(true);
-    }
-  }, []);
-
-  // Save to localStorage when state changes
-  useEffect(() => {
-    if (!isHydrated) return;
-    try {
-      localStorage.setItem(STORAGE_BUDGETS_KEY, JSON.stringify(budgets));
+      localStorage.setItem(scopedKey(STORAGE_BUDGETS_KEY), JSON.stringify(budgets));
     } catch {}
-  }, [budgets, isHydrated]);
+  }, [budgets, loadedScope, storageScope]);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(STORAGE_BILLS_KEY, JSON.stringify(bills));
+      localStorage.setItem(scopedKey(STORAGE_BILLS_KEY), JSON.stringify(bills));
     } catch {}
-  }, [bills, isHydrated]);
+  }, [bills, loadedScope, storageScope]);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(STORAGE_LOANS_KEY, JSON.stringify(loans));
+      localStorage.setItem(scopedKey(STORAGE_LOANS_KEY), JSON.stringify(loans));
     } catch {}
-  }, [loans, isHydrated]);
+  }, [loans, loadedScope, storageScope]);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(STORAGE_WALLETS_KEY, JSON.stringify(wallets));
+      localStorage.setItem(scopedKey(STORAGE_WALLETS_KEY), JSON.stringify(wallets));
     } catch {}
-  }, [wallets, isHydrated]);
+  }, [wallets, loadedScope, storageScope]);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(STORAGE_WALLET_TXS_KEY, JSON.stringify(walletTransactions));
+      localStorage.setItem(scopedKey(STORAGE_WALLET_TXS_KEY), JSON.stringify(walletTransactions));
     } catch {}
-  }, [walletTransactions, isHydrated]);
+  }, [walletTransactions, loadedScope, storageScope]);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(STORAGE_GOALS_KEY, JSON.stringify(goals));
+      localStorage.setItem(scopedKey(STORAGE_GOALS_KEY), JSON.stringify(goals));
     } catch {}
-  }, [goals, isHydrated]);
+  }, [goals, loadedScope, storageScope]);
 
   // ==================== WALLET ACTIONS ====================
   const syncPost = (url: string, payload: Record<string, any>) => {
@@ -1053,26 +1065,44 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
   const totalWalletsBalance = wallets.reduce((acc, w) => acc + (w.balance || 0), 0);
   const personalLiquidFunds = wallets
     .filter((w) => w.type === "card" || w.type === "wallet")
-    .reduce((acc, w) => acc + (w.balance || 0), 0.28);
+    .reduce((acc, w) => acc + (w.balance || 0), 0);
+
+  const syncEntityRequest = async (
+    url: string,
+    method: "POST" | "PATCH" | "DELETE",
+    payload?: Record<string, any>
+  ) => {
+    if (!canSyncBackend) return null;
+    try {
+      const res = await fetch(url, {
+        method,
+        ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
+      });
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
+  };
 
   // ==================== BUDGET ACTIONS ====================
   const addBudget = (newBudget: Omit<BudgetCategory, "id">) => {
     const id = `b-${Date.now()}`;
-    setBudgets((prev) => [
-      {
-        ...newBudget,
-        id,
-      },
-      ...prev,
-    ]);
+    setBudgets((prev) => [{ ...newBudget, id }, ...prev]);
+    syncEntityRequest("/api/budgets", "POST", newBudget).then((data) => {
+      if (data?.persistedInDb && data.budget?.id) {
+        setBudgets((prev) => prev.map((b) => (b.id === id ? { ...b, id: data.budget.id } : b)));
+      }
+    });
   };
 
   const updateBudget = (id: string, updates: Partial<BudgetCategory>) => {
     setBudgets((prev) => prev.map((b) => (b.id === id ? { ...b, ...updates } : b)));
+    syncEntityRequest("/api/budgets", "PATCH", { id, ...updates });
   };
 
   const deleteBudget = (id: string) => {
     setBudgets((prev) => prev.filter((b) => b.id !== id));
+    syncEntityRequest(`/api/budgets?id=${encodeURIComponent(id)}`, "DELETE");
   };
 
   const totalBudgetAllocated = budgets.reduce((acc, b) => acc + (b.allocated || 0), 0);
@@ -1082,34 +1112,31 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
   // ==================== BILL ACTIONS ====================
   const addBill = (newBill: Omit<BillItem, "id">) => {
     const id = `bill-${Date.now()}`;
-    setBills((prev) => [
-      {
-        ...newBill,
-        id,
-      },
-      ...prev,
-    ]);
+    setBills((prev) => [{ ...newBill, id }, ...prev]);
+    syncEntityRequest("/api/bills", "POST", newBill).then((data) => {
+      if (data?.persistedInDb && data.bill?.id) {
+        setBills((prev) => prev.map((b) => (b.id === id ? data.bill : b)));
+      }
+    });
   };
 
   const updateBill = (id: string, updates: Partial<BillItem>) => {
     setBills((prev) => prev.map((b) => (b.id === id ? { ...b, ...updates } : b)));
+    syncEntityRequest("/api/bills", "PATCH", { id, ...updates });
   };
 
   const deleteBill = (id: string) => {
     setBills((prev) => prev.filter((b) => b.id !== id));
+    syncEntityRequest(`/api/bills?id=${encodeURIComponent(id)}`, "DELETE");
   };
 
   const togglePayBill = (id: string) => {
+    const target = bills.find((b) => b.id === id);
+    const nextStatus = target?.status === "paid" ? "unpaid" : "paid";
     setBills((prev) =>
-      prev.map((b) =>
-        b.id === id
-          ? {
-              ...b,
-              status: b.status === "paid" ? "unpaid" : "paid",
-            }
-          : b
-      )
+      prev.map((b) => (b.id === id ? { ...b, status: nextStatus } : b))
     );
+    syncEntityRequest("/api/bills", "PATCH", { id, status: nextStatus });
   };
 
   const totalUpcomingBills = bills
@@ -1133,21 +1160,22 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
   // ==================== LOAN ACTIONS ====================
   const addLoan = (newLoan: Omit<LoanRecord, "id">) => {
     const id = `loan-${Date.now()}`;
-    setLoans((prev) => [
-      {
-        ...newLoan,
-        id,
-      },
-      ...prev,
-    ]);
+    setLoans((prev) => [{ ...newLoan, id }, ...prev]);
+    syncEntityRequest("/api/loans", "POST", newLoan).then((data) => {
+      if (data?.persistedInDb && data.loan?.id) {
+        setLoans((prev) => prev.map((l) => (l.id === id ? data.loan : l)));
+      }
+    });
   };
 
   const updateLoan = (id: string, updates: Partial<LoanRecord>) => {
     setLoans((prev) => prev.map((l) => (l.id === id ? { ...l, ...updates } : l)));
+    syncEntityRequest("/api/loans", "PATCH", { id, ...updates });
   };
 
   const deleteLoan = (id: string) => {
     setLoans((prev) => prev.filter((l) => l.id !== id));
+    syncEntityRequest(`/api/loans?id=${encodeURIComponent(id)}`, "DELETE");
   };
 
   const payLoan = (id: string, paymentAmount: number) => {
@@ -1163,6 +1191,7 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
         };
       })
     );
+    syncEntityRequest("/api/loans", "PATCH", { id, paymentAmount });
   };
 
   const liabilityLoans = loans.filter((r) => r.type === "bank" || r.type === "loan" || r.type === "borrowing");
@@ -1188,21 +1217,22 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
   // ==================== GOAL ACTIONS ====================
   const addGoal = (newGoal: Omit<GoalItem, "id">) => {
     const id = `goal-${Date.now()}`;
-    setGoals((prev) => [
-      {
-        ...newGoal,
-        id,
-      },
-      ...prev,
-    ]);
+    setGoals((prev) => [{ ...newGoal, id }, ...prev]);
+    syncEntityRequest("/api/goals", "POST", newGoal).then((data) => {
+      if (data?.persistedInDb && data.goal?.id) {
+        setGoals((prev) => prev.map((g) => (g.id === id ? data.goal : g)));
+      }
+    });
   };
 
   const updateGoal = (id: string, updates: Partial<GoalItem>) => {
     setGoals((prev) => prev.map((g) => (g.id === id ? { ...g, ...updates } : g)));
+    syncEntityRequest("/api/goals", "PATCH", { id, ...updates });
   };
 
   const deleteGoal = (id: string) => {
     setGoals((prev) => prev.filter((g) => g.id !== id));
+    syncEntityRequest(`/api/goals?id=${encodeURIComponent(id)}`, "DELETE");
   };
 
   const addFundsToGoal = (id: string, amount: number) => {
@@ -1216,6 +1246,7 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
         };
       })
     );
+    syncEntityRequest("/api/goals", "PATCH", { id, addAmount: amount });
   };
 
   const totalGoalsTarget = goals.reduce((sum, g) => sum + (g.target || 0), 0);
