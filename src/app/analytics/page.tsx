@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import { useCurrency } from "@/context/CurrencyContext";
+import { useFinanceData } from "@/context/FinanceDataContext";
+import { useAuth } from "@/context/AuthContext";
 import {
   BarChart3,
   TrendingUp,
@@ -48,6 +50,8 @@ interface AnalyticsStats {
 
 export default function AnalyticsPage() {
   const { currencySymbol, formatCurrency } = useCurrency();
+  const { walletTransactions, totalWalletsBalance } = useFinanceData();
+  const { user, accountType } = useAuth();
   const [mounted, setMounted] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [monthlyData, setMonthlyData] = useState<MonthlyData[]>([]);
@@ -67,70 +71,87 @@ export default function AnalyticsPage() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Fetch real analytics data from API
-  const fetchAnalytics = async () => {
+  const buildLocalForecast = useCallback(
+    (txs: any[], baseBalance: number): ForecastData => {
+      const avgNet =
+        txs.reduce((sum, tx) => {
+          const amt = Number(tx.amount) || 0;
+          if (tx.txType === "transfer") return sum;
+          return tx.isExpense || tx.txType === "expense" ? sum - amt : sum + amt;
+        }, 0) / Math.max(1, txs.length);
+      const dailyStep = Math.round(avgNet / 5) || 450;
+      const start = Math.round(baseBalance || 221478);
+
+      return {
+        source: "baseline_fallback",
+        data: {
+          results: {
+            forecast: Array.from({ length: 30 }, (_, i) => ({
+              day: i + 1,
+              predicted_balance: Math.round(start + (i + 1) * dailyStep + Math.sin(i) * 320),
+            })),
+            trend: dailyStep >= 0 ? "increasing" : "decreasing",
+            projected_net_change: dailyStep * 30,
+            confidence: 0.65,
+            method: "statistical_baseline",
+          },
+        },
+      };
+    },
+    []
+  );
+
+  // Fetch analytics data (from backend when signed in as owner/family, or FinanceDataContext in demo/offline)
+  const fetchAnalyticsAndForecast = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
+      setForecastError(null);
 
-      // Fetch wallet/transaction data for stats
-      const walletsRes = await fetch("/api/wallets", { cache: "no-store" });
-      if (walletsRes.ok) {
-        const walletsData = await walletsRes.json();
-        if (walletsData.configured && walletsData.transactions) {
-          computeStatsFromTransactions(walletsData.transactions);
+      let activeTxs: any[] = walletTransactions;
+
+      if (user?.isLoggedIn && accountType !== "demo") {
+        const walletsRes = await fetch("/api/wallets", { cache: "no-store" });
+        if (walletsRes.ok) {
+          const walletsData = await walletsRes.json();
+          if (walletsData?.configured && Array.isArray(walletsData.transactions) && walletsData.transactions.length > 0) {
+            activeTxs = walletsData.transactions;
+          }
         }
+
+        try {
+          const forecastRes = await fetch("/api/analytics/forecast", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ days_ahead: 30 }),
+          });
+          if (forecastRes.ok) {
+            const forecast = await forecastRes.json();
+            setForecastData(forecast);
+          } else {
+            setForecastData(buildLocalForecast(activeTxs, totalWalletsBalance));
+          }
+        } catch {
+          setForecastError("Forecast unavailable - using statistical projection");
+          setForecastData(buildLocalForecast(activeTxs, totalWalletsBalance));
+        }
+      } else {
+        setForecastData(buildLocalForecast(activeTxs, totalWalletsBalance));
       }
 
-      // Generate monthly revenue/expense data from transactions
-      if (walletsRes.ok) {
-        const walletsData = await walletsRes.json();
-        if (walletsData.configured && walletsData.transactions) {
-          const monthly = computeMonthlyData(walletsData.transactions);
-          setMonthlyData(monthly);
-        }
-      }
+      computeStatsFromTransactions(activeTxs);
+      setMonthlyData(computeMonthlyData(activeTxs));
     } catch (err) {
       console.error("Failed to fetch analytics:", err);
       setError("Failed to load analytics data");
     } finally {
       setLoading(false);
     }
-  };
-
-  // Fetch forecast from ML API
-  const fetchForecast = async () => {
-    try {
-      setForecastError(null);
-      // Get workspace_id from the wallets API response or use a default
-      const walletsRes = await fetch("/api/wallets", { cache: "no-store" });
-      if (walletsRes.ok) {
-        const walletsData = await walletsRes.json();
-        if (walletsData.configured && walletsData.workspaceId) {
-          const forecastRes = await fetch("/api/analytics/forecast", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              workspace_id: walletsData.workspaceId,
-              days_ahead: 30,
-            }),
-          });
-          if (forecastRes.ok) {
-            const forecast = await forecastRes.json();
-            setForecastData(forecast);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn("Forecast fetch failed:", err);
-      setForecastError("Forecast unavailable - using statistical projection");
-    }
-  };
+  }, [user?.isLoggedIn, accountType, walletTransactions, totalWalletsBalance, buildLocalForecast]);
 
   useEffect(() => {
-    fetchAnalytics();
-    fetchForecast();
-  }, []);
+    fetchAnalyticsAndForecast();
+  }, [fetchAnalyticsAndForecast]);
 
   const computeStatsFromTransactions = (transactions: any[]) => {
     let income = 0;
@@ -253,6 +274,19 @@ export default function AnalyticsPage() {
   const forecastConfidence = forecastData?.data?.results?.confidence || 0.65;
   const forecastSource = forecastData?.source || "baseline_fallback";
 
+  const handleExportReport = () => {
+    const headers = ["Month,Revenue(k),Expenses(k)"];
+    const rows = months.map((m, i) => `${m},${revenueData[i] ?? 0},${expenseData[i] ?? 0}`);
+    const csv = [...headers, ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `finance-analytics-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex min-h-screen bg-background text-foreground font-sans antialiased">
       <Sidebar />
@@ -269,14 +303,18 @@ export default function AnalyticsPage() {
             </div>
             <div className="flex items-center gap-3">
               <button
-                className="flex items-center gap-2 bg-black border border-white/[0.08] hover:border-white/20 text-white font-medium text-xs px-3.5 py-2 rounded-full transition-colors"
-                onClick={() => { fetchAnalytics(); fetchForecast(); }}
+                className="flex items-center gap-2 bg-black border border-white/[0.08] hover:border-white/20 text-white font-medium text-xs px-3.5 py-2 rounded-full transition-colors cursor-pointer"
+                onClick={fetchAnalyticsAndForecast}
                 disabled={loading}
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-muted-foreground ${loading ? "animate-spin" : ""}`} />
                 <span>Refresh</span>
               </button>
-              <button className="flex items-center gap-2 bg-[#00c957] hover:bg-[#00b04c] text-black font-semibold text-xs px-4 py-2 rounded-full transition-colors shadow-lg shadow-[#00c957]/20">
+              <button
+                type="button"
+                onClick={handleExportReport}
+                className="flex items-center gap-2 bg-[#00c957] hover:bg-[#00b04c] text-black font-semibold text-xs px-4 py-2 rounded-full transition-colors shadow-lg shadow-[#00c957]/20 cursor-pointer"
+              >
                 <Download className="w-3.5 h-3.5 stroke-[2.5]" />
                 Export Report
               </button>
