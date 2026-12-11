@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCurrency } from "@/context/CurrencyContext";
 import { useAuth } from "@/context/AuthContext";
+import { useFinanceData, calculateBillDynamicStatus } from "@/context/FinanceDataContext";
 import {
   Search,
   Moon,
@@ -54,27 +56,29 @@ const searchDatabase: SearchItem[] = [
   { id: "nav-settings", title: "System Settings", description: "Preferences, display configs, notifications", category: "Page", href: "/settings", icon: Settings, badge: "Settings" },
   { id: "act-add-bill", title: "Add New Bill Commitment", description: "Schedule a periodic (monthly/yearly) or one-time bill", category: "Action", href: "/bills", icon: PlusCircle, badge: "Bills Action" },
   { id: "act-add-loan", title: "Add Loan / Lending / Borrowing", description: "Register commercial loan, personal borrowing or lending", category: "Action", href: "/loans", icon: PlusCircle, badge: "Loans Action" },
-  { id: "rec-mortgage", title: "Home Property Mortgage", description: "Commercial Bank Loan • $320,000 Principal • 4.25% APR", category: "Record", href: "/loans", icon: Landmark, badge: "$320,000" },
-  { id: "rec-arthur", title: "Arthur Pendelton (Private Debt)", description: "Personal Borrowing • $30,000 Principal • 5.0% APR", category: "Record", href: "/loans", icon: Coins, badge: "Private Debt" },
-  { id: "rec-marcus", title: "Marcus Vance (Bridge Financing)", description: "Capital Lending (Receivable) • $25,000 • 8.5% APR", category: "Record", href: "/loans", icon: Coins, badge: "Lending" },
-  { id: "rec-rent", title: "Apartment Rent ($1,850.00)", description: "Due 1st of every month • JPMorgan Chase Checking", category: "Record", href: "/bills", icon: Receipt, badge: "Due Soon" },
 ];
 
 export default function Header() {
   const router = useRouter();
   const { currencySymbol } = useCurrency();
-  const { user, accountType, demoSubMode, switchAccountType, switchDemoSubMode, logout } = useAuth();
+  const { user, accountType, demoSubMode, switchAccountType, logout } = useAuth();
+  const { bills, loans, wallets, budgets, goals } = useFinanceData();
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
   const modeMenuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
 
   // Scroll state
   const [isScrolled, setIsScrolled] = useState(false);
 
-  // Close mode menu on outside click
+  // Close mode & notification menus on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
         setIsModeMenuOpen(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setIsNotifOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -169,13 +173,60 @@ export default function Header() {
     }
   };
 
-  // Dynamic search database with current active currency symbol
-  const dynamicSearchDatabase: SearchItem[] = searchDatabase.map((item) => ({
-    ...item,
-    title: item.title.replace(/\$/g, currencySymbol),
-    description: item.description.replace(/\$/g, currencySymbol),
-    badge: item.badge?.replace(/\$/g, currencySymbol),
-  }));
+  // Dynamic search database combining static nav shortcuts + live workspace records
+  const liveRecordItems: SearchItem[] = [
+    ...wallets.map((w) => ({
+      id: `live-w-${w.id}`,
+      title: w.name,
+      description: `${w.type.toUpperCase()} • Balance ${currencySymbol}${w.balance.toLocaleString()}`,
+      category: "Record" as const,
+      href: "/wallets",
+      icon: CreditCard,
+      badge: `${currencySymbol}${w.balance.toLocaleString()}`,
+    })),
+    ...bills.map((b) => ({
+      id: `live-b-${b.id}`,
+      title: `${b.name} (${currencySymbol}${b.amount.toLocaleString()})`,
+      description: `${b.category} • Due ${b.dueDate}`,
+      category: "Record" as const,
+      href: "/bills",
+      icon: Receipt,
+      badge: b.status === "paid" ? "Paid" : "Bill",
+    })),
+    ...loans.map((l) => ({
+      id: `live-l-${l.id}`,
+      title: l.loanType || l.lenderName || "Loan Record",
+      description: `${l.type} • ${currencySymbol}${l.amount.toLocaleString()} @ ${l.interestPercentage}% APR`,
+      category: "Record" as const,
+      href: "/loans",
+      icon: Landmark,
+      badge: `${currencySymbol}${l.amount.toLocaleString()}`,
+    })),
+    ...budgets.map((b) => ({
+      id: `live-bg-${b.id}`,
+      title: b.name,
+      description: `Budget ${currencySymbol}${b.spent.toLocaleString()} / ${currencySymbol}${b.allocated.toLocaleString()}`,
+      category: "Record" as const,
+      href: "/budgets",
+      icon: PieChart,
+      badge: "Budget",
+    })),
+    ...goals.map((g) => ({
+      id: `live-g-${g.id}`,
+      title: g.name,
+      description: `Goal ${currencySymbol}${g.current.toLocaleString()} / ${currencySymbol}${g.target.toLocaleString()}`,
+      category: "Record" as const,
+      href: "/goals",
+      icon: Goal,
+      badge: "Goal",
+    })),
+  ];
+
+  const dynamicSearchDatabase: SearchItem[] = [...searchDatabase, ...liveRecordItems];
+
+  const alertBills = bills
+    .map((b) => ({ bill: b, calc: calculateBillDynamicStatus(b) }))
+    .filter(({ bill, calc }) => bill.status !== "paid" && (calc.status === "overdue" || calc.status === "due_soon"));
 
   // Filter search results
   const filteredItems = searchQuery.trim()
@@ -462,21 +513,70 @@ export default function Header() {
             </button>
 
             {/* Notification Bell */}
-            <button
-              type="button"
-              aria-label="Notifications"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full relative transition-all cursor-pointer bg-card text-foreground border border-border hover:border-primary/50 hover:bg-accent/5 text-foreground shadow-sm"
-            >
-              <Bell className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <div className="rounded-full bg-red-500 text-white absolute -top-1 -right-1 h-5 w-5 flex items-center justify-center p-0 text-xs font-semibold shadow">
-                3
-              </div>
-            </button>
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => setIsNotifOpen((prev) => !prev)}
+                aria-label="Notifications"
+                aria-expanded={isNotifOpen}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full relative transition-all cursor-pointer bg-card text-foreground border border-border hover:border-primary/50 hover:bg-accent/5 shadow-sm"
+              >
+                <Bell className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                {alertBills.length > 0 && (
+                  <div className="rounded-full bg-red-500 text-white absolute -top-1 -right-1 h-5 w-5 flex items-center justify-center p-0 text-xs font-semibold shadow">
+                    {alertBills.length}
+                  </div>
+                )}
+              </button>
+
+              {isNotifOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-72 bg-card border border-border rounded-xl shadow-lg p-2 z-50 animate-in fade-in-0 zoom-in-95 duration-150">
+                  <div className="px-2.5 py-1.5 border-b border-border flex items-center justify-between">
+                    <span className="text-xs font-semibold text-foreground">Bill Reminders</span>
+                    <Link
+                      href="/bills"
+                      onClick={() => setIsNotifOpen(false)}
+                      className="text-[11px] font-medium text-[#00c957] hover:underline"
+                    >
+                      View Bills
+                    </Link>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto py-1 space-y-1">
+                    {alertBills.length === 0 ? (
+                      <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                        All upcoming bills are up to date.
+                      </div>
+                    ) : (
+                      alertBills.map(({ bill, calc }) => (
+                        <Link
+                          key={bill.id}
+                          href="/bills"
+                          onClick={() => setIsNotifOpen(false)}
+                          className="block px-2.5 py-2 rounded-lg hover:bg-muted transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+                            <span className="truncate">{bill.name}</span>
+                            <span className={calc.status === "overdue" ? "text-rose-400" : "text-amber-400"}>
+                              {currencySymbol}{bill.amount.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">{calc.dynamicLabel}</div>
+                        </Link>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Profile Avatar */}
-            <div className="h-10 w-10 rounded-full overflow-hidden border border-border shadow cursor-pointer hover:ring-2 hover:ring-primary transition-all ml-1 shrink-0">
+            <Link
+              href="/profile"
+              title="Open Profile & Accounts"
+              className="h-10 w-10 rounded-full overflow-hidden border border-border shadow cursor-pointer hover:ring-2 hover:ring-primary transition-all ml-1 shrink-0"
+            >
               <img src="/11.jpg" alt="User Profile" className="aspect-square h-full w-full object-cover" />
-            </div>
+            </Link>
           </div>
         </div>
       </div>

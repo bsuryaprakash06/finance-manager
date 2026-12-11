@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import { useCurrency, CurrencyCode } from "@/context/CurrencyContext";
@@ -17,21 +17,47 @@ import {
   Moon,
 } from "lucide-react";
 
+const SETTINGS_STORAGE_KEY = "finance_settings_v1";
+
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<"general" | "security" | "notifications" | "appearance">("general");
   const [saved, setSaved] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState(false);
 
   // Global Currency State
   const { currency, setCurrency, currencySymbol } = useCurrency();
 
-  // Form states
+  // Form states (persisted in localStorage)
   const [language, setLanguage] = useState("English (US)");
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [smsAlerts, setSmsAlerts] = useState(true);
   const [twoFactor, setTwoFactor] = useState(true);
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.language === "string") setLanguage(parsed.language);
+        if (typeof parsed.emailAlerts === "boolean") setEmailAlerts(parsed.emailAlerts);
+        if (typeof parsed.smsAlerts === "boolean") setSmsAlerts(parsed.smsAlerts);
+        if (typeof parsed.twoFactor === "boolean") setTwoFactor(parsed.twoFactor);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const handleSave = () => {
     setCurrency(currency);
+    try {
+      localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify({ language, emailAlerts, smsAlerts, twoFactor })
+      );
+    } catch {
+      // ignore
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };
@@ -207,19 +233,32 @@ export default function SettingsPage() {
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between p-4 rounded-2xl bg-[#0a180e] border border-white/[0.05]">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2.5 rounded-xl bg-[#06b6d4]/15 text-[#22d3ee]">
-                        <Lock className="w-5 h-5 stroke-[2]" />
+                  <div className="flex flex-col gap-3 p-4 rounded-2xl bg-[#0a180e] border border-white/[0.05]">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2.5 rounded-xl bg-[#06b6d4]/15 text-[#22d3ee]">
+                          <Lock className="w-5 h-5 stroke-[2]" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-semibold text-white">Change Account Password</div>
+                          <div className="text-[11px] text-muted-foreground">Managed via server scrypt credentials</div>
+                        </div>
                       </div>
-                      <div>
-                        <div className="text-xs font-semibold text-white">Change Account Password</div>
-                        <div className="text-[11px] text-muted-foreground">Last updated 45 days ago</div>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPasswordNotice((prev) => !prev)}
+                        className="px-3.5 py-1.5 rounded-full border border-white/10 hover:border-white/30 text-xs font-semibold text-white transition-colors cursor-pointer"
+                      >
+                        Update
+                      </button>
                     </div>
-                    <button className="px-3.5 py-1.5 rounded-full border border-white/10 hover:border-white/30 text-xs font-semibold text-white transition-colors">
-                      Update
-                    </button>
+                    {passwordNotice && (
+                      <div className="text-[11px] text-[#00c957] bg-[#00c957]/10 border border-[#00c957]/20 rounded-xl p-3">
+                        Run <code className="font-mono">npm run generate:secrets</code> locally and update{" "}
+                        <code className="font-mono">OWNER_PASSWORD_HASH</code> in <code className="font-mono">.env.local</code>{" "}
+                        (or your Vercel Environment Variables).
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

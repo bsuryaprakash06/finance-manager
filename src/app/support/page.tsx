@@ -37,12 +37,28 @@ const faqs = [
 export default function SupportPage() {
   const { currencySymbol } = useCurrency();
   const [openIdx, setOpenIdx] = useState<number | null>(0);
+  const [faqQuery, setFaqQuery] = useState("");
+  const [ticketCategory, setTicketCategory] = useState("Billing & Transactions");
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketMessage, setTicketMessage] = useState("");
   const [submitted, setSubmitted] = useState(false);
+
+  const filteredFaqs = faqs.filter((f) => {
+    const q = faqQuery.trim().toLowerCase();
+    if (!q) return true;
+    return f.q.toLowerCase().includes(q) || f.a.toLowerCase().includes(q);
+  });
 
   const handleSubmitTicket = (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
+    setTicketSubject("");
+    setTicketMessage("");
     setTimeout(() => setSubmitted(false), 3000);
+  };
+
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
   };
 
   return (
@@ -69,6 +85,8 @@ export default function SupportPage() {
               <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                value={faqQuery}
+                onChange={(e) => setFaqQuery(e.target.value)}
                 placeholder="Search articles, guides, or troubleshooting tips..."
                 className="w-full bg-[#0a180e] border border-white/[0.08] focus:border-[#00c957] rounded-full pl-11 pr-4 py-3 text-xs text-white placeholder-muted-foreground outline-none transition-colors"
               />
@@ -87,7 +105,11 @@ export default function SupportPage() {
                   Get instant assistance from our senior financial support team anytime.
                 </p>
               </div>
-              <button className="mt-6 w-full py-2.5 rounded-full bg-[#00c957]/10 hover:bg-[#00c957]/20 text-[#00c957] border border-[#00c957]/20 text-xs font-semibold transition-colors">
+              <button
+                type="button"
+                onClick={() => scrollToSection("support-ticket-form")}
+                className="mt-6 w-full py-2.5 rounded-full bg-[#00c957]/10 hover:bg-[#00c957]/20 text-[#00c957] border border-[#00c957]/20 text-xs font-semibold transition-colors cursor-pointer"
+              >
                 Start Live Chat
               </button>
             </div>
@@ -102,7 +124,11 @@ export default function SupportPage() {
                   Browse over 150+ tutorials, API documentation, and step-by-step guides.
                 </p>
               </div>
-              <button className="mt-6 w-full py-2.5 rounded-full bg-[#06b6d4]/10 hover:bg-[#06b6d4]/20 text-[#22d3ee] border border-[#06b6d4]/20 text-xs font-semibold transition-colors">
+              <button
+                type="button"
+                onClick={() => scrollToSection("support-faq-list")}
+                className="mt-6 w-full py-2.5 rounded-full bg-[#06b6d4]/10 hover:bg-[#06b6d4]/20 text-[#22d3ee] border border-[#06b6d4]/20 text-xs font-semibold transition-colors cursor-pointer"
+              >
                 Browse Guides
               </button>
             </div>
@@ -117,7 +143,11 @@ export default function SupportPage() {
                   Connect with other financial professionals and discuss investment workflows.
                 </p>
               </div>
-              <button className="mt-6 w-full py-2.5 rounded-full bg-[#8b5cf6]/10 hover:bg-[#8b5cf6]/20 text-[#a78bfa] border border-[#8b5cf6]/20 text-xs font-semibold transition-colors">
+              <button
+                type="button"
+                onClick={() => scrollToSection("support-ticket-form")}
+                className="mt-6 w-full py-2.5 rounded-full bg-[#8b5cf6]/10 hover:bg-[#8b5cf6]/20 text-[#a78bfa] border border-[#8b5cf6]/20 text-xs font-semibold transition-colors cursor-pointer"
+              >
                 Join Community
               </button>
             </div>
@@ -126,40 +156,46 @@ export default function SupportPage() {
           {/* FAQs & Contact Form Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* FAQs Accordion */}
-            <div className="bg-black border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-sm">
+            <div id="support-faq-list" className="bg-black border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-sm">
               <h3 className="text-base font-semibold text-white mb-4">Frequently Asked Questions</h3>
               <div className="space-y-3">
-                {faqs.map((faq, i) => {
-                  const isOpen = openIdx === i;
-                  return (
-                    <div
-                      key={i}
-                      className="border border-white/[0.08] rounded-2xl overflow-hidden transition-all bg-[#0a180e]"
-                    >
-                      <button
-                        onClick={() => setOpenIdx(isOpen ? null : i)}
-                        className="w-full p-4 text-left flex items-center justify-between text-xs font-semibold text-white hover:text-[#00c957] transition-colors"
+                {filteredFaqs.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4">
+                    No matching articles found for &ldquo;{faqQuery}&rdquo;.
+                  </p>
+                ) : (
+                  filteredFaqs.map((faq, i) => {
+                    const isOpen = openIdx === i;
+                    return (
+                      <div
+                        key={i}
+                        className="border border-white/[0.08] rounded-2xl overflow-hidden transition-all bg-[#0a180e]"
                       >
-                        <span>{faq.q}</span>
-                        <ChevronDown
-                          className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${
-                            isOpen ? "rotate-180" : ""
-                          }`}
-                        />
-                      </button>
-                      {isOpen && (
-                        <div className="p-4 pt-0 text-xs text-muted-foreground border-t border-white/[0.05] leading-relaxed">
-                          {faq.a.replace(/\$/g, currencySymbol)}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                        <button
+                          onClick={() => setOpenIdx(isOpen ? null : i)}
+                          className="w-full p-4 text-left flex items-center justify-between text-xs font-semibold text-white hover:text-[#00c957] transition-colors cursor-pointer"
+                        >
+                          <span>{faq.q}</span>
+                          <ChevronDown
+                            className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${
+                              isOpen ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
+                        {isOpen && (
+                          <div className="p-4 pt-0 text-xs text-muted-foreground border-t border-white/[0.05] leading-relaxed">
+                            {faq.a.replace(/\$/g, currencySymbol)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
             {/* Direct Ticket Submission Form */}
-            <div className="bg-black border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-sm">
+            <div id="support-ticket-form" className="bg-black border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-sm">
               <h3 className="text-base font-semibold text-white mb-1">Submit a Support Ticket</h3>
               <p className="text-xs text-muted-foreground mb-5">
                 Our support engineers typically respond within 15 minutes.
@@ -170,7 +206,11 @@ export default function SupportPage() {
                   <label className="block text-xs font-medium text-muted-foreground mb-1.5">
                     Issue Category
                   </label>
-                  <select className="w-full bg-[#0a180e] border border-white/[0.08] focus:border-[#00c957] rounded-2xl px-4 py-2.5 text-xs text-white outline-none">
+                  <select
+                    value={ticketCategory}
+                    onChange={(e) => setTicketCategory(e.target.value)}
+                    className="w-full bg-[#0a180e] border border-white/[0.08] focus:border-[#00c957] rounded-2xl px-4 py-2.5 text-xs text-white outline-none"
+                  >
                     <option>Billing &amp; Transactions</option>
                     <option>Account Security &amp; 2FA</option>
                     <option>API &amp; Bank Integration</option>
@@ -184,6 +224,8 @@ export default function SupportPage() {
                   </label>
                   <input
                     type="text"
+                    value={ticketSubject}
+                    onChange={(e) => setTicketSubject(e.target.value)}
                     placeholder="Brief description of the issue"
                     required
                     className="w-full bg-[#0a180e] border border-white/[0.08] focus:border-[#00c957] rounded-2xl px-4 py-2.5 text-xs text-white placeholder-muted-foreground outline-none transition-colors"
@@ -196,6 +238,8 @@ export default function SupportPage() {
                   </label>
                   <textarea
                     rows={4}
+                    value={ticketMessage}
+                    onChange={(e) => setTicketMessage(e.target.value)}
                     placeholder="Provide details or error messages..."
                     required
                     className="w-full bg-[#0a180e] border border-white/[0.08] focus:border-[#00c957] rounded-2xl px-4 py-2.5 text-xs text-white placeholder-muted-foreground outline-none transition-colors resize-none"
