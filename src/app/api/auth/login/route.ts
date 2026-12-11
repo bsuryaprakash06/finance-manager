@@ -63,14 +63,19 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { username, password, accountType } = body || {};
 
-    if (!username || !password) {
+    if (
+      typeof username !== "string" ||
+      typeof password !== "string" ||
+      !username.trim() ||
+      password.length === 0
+    ) {
       return NextResponse.json(
-        { error: "Username and password are required." },
+        { error: "Username and password are required strings." },
         { status: 400 }
       );
     }
 
-    const normalizedUser = String(username).trim().toLowerCase();
+    const normalizedUser = username.trim().toLowerCase();
     const mode: "individual" | "group_family" =
       accountType === "group_family" ? "group_family" : "individual";
 
@@ -163,6 +168,7 @@ export async function POST(req: NextRequest) {
       username: authResult.principal.username,
       displayName: authResult.principal.displayName,
       accountType: mode,
+      allowedModes: authResult.principal.allowedModes,
     });
 
     if (!token) {

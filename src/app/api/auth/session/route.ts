@@ -84,17 +84,40 @@ export async function PATCH(req: NextRequest) {
     return res;
   }
 
-  // Authenticated real owner can switch between individual / group_family / demo
+  // Authenticated real owner/member can switch within allowed modes
   const resolvedType: SessionAccountType =
     nextType === "group_family" || nextType === "individual" || nextType === "demo"
       ? nextType
       : payload.accountType;
+
+  const isDemoDisabled =
+    process.env.DISABLE_DEMO === "true" ||
+    process.env.NEXT_PUBLIC_ENABLE_DEMO === "false";
+
+  if (resolvedType === "demo" && isDemoDisabled) {
+    return NextResponse.json(
+      { error: "Live Demo is disabled in this deployment." },
+      { status: 403 }
+    );
+  }
+
+  if (
+    (resolvedType === "individual" || resolvedType === "group_family") &&
+    Array.isArray(payload.allowedModes) &&
+    !payload.allowedModes.includes(resolvedType)
+  ) {
+    return NextResponse.json(
+      { error: `Account is not permitted to access ${resolvedType} mode.` },
+      { status: 403 }
+    );
+  }
 
   const updatedToken = await signSessionToken({
     username: payload.username,
     displayName: payload.displayName,
     accountType: resolvedType,
     demoSubMode: resolvedType === "demo" ? nextDemoSubMode || "individual" : undefined,
+    allowedModes: payload.allowedModes,
   });
 
   if (!updatedToken) {

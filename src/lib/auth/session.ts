@@ -8,6 +8,7 @@ export interface SessionPayload {
   displayName: string;
   accountType: SessionAccountType;
   demoSubMode?: SessionDemoMode;
+  allowedModes?: ("individual" | "group_family")[];
   exp: number; // Unix timestamp in seconds
 }
 
