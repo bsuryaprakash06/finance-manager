@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import { useCurrency } from "@/context/CurrencyContext";
+import { useAuth } from "@/context/AuthContext";
 import {
   useFinanceData,
   getFinanceIcon,
@@ -65,12 +66,14 @@ function generateAccountAnalytics(wallet: WalletAccount, transactions: WalletTra
   const highestAmount = values.length > 0 ? Math.max(...values) : wallet.balance * 0.2;
   const lowestAmount = values.length > 0 ? Math.min(...values) : wallet.balance * 0.01;
 
-  // Generate last 12 days of spending data
+  // Generate deterministic 12-point analytics series from wallet transactions
   const dates = ["4 Jan", "5 Jan", "6 Jan", "7 Jan", "8 Jan", "9 Jan", "10 Jan", "11 Jan", "12 Jan", "13 Jan", "14 Jan", "15 Jan"];
-  const dataPoints = dates.map((date, i) => ({
-    date,
-    value: Math.max(0, Math.round(averageAmount * (0.3 + Math.random() * 1.5))),
-  }));
+  const weights = [0.65, 0.9, 0.78, 1.12, 0.95, 1.25, 0.85, 1.05, 0.92, 1.18, 1.08, 1.32];
+  const dataPoints = dates.map((date, i) => {
+    const tx = walletTxs[i];
+    const value = tx ? Math.round(tx.amount) : Math.max(0, Math.round(averageAmount * weights[i % weights.length]));
+    return { date, value };
+  });
 
   // Determine badge based on wallet type and balance
   let badge = "Standard";
@@ -103,18 +106,35 @@ function generateAccountAnalytics(wallet: WalletAccount, transactions: WalletTra
 
 export default function ProfilePage() {
   const { currencySymbol } = useCurrency();
+  const { user, accountType } = useAuth();
   const {
     wallets,
     activeWalletId,
     setActiveWalletId,
     walletTransactions,
     toggleFreezeWallet,
+    totalBudgetAllocated,
+    totalBudgetSpent,
   } = useFinanceData();
 
   const [activeAccountTab, setActiveAccountTab] = useState<string>("");
   const [activeNavTab, setActiveNavTab] = useState<"profile" | "accounts" | "settings">("profile");
   const [showManageModal, setShowManageModal] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  const profileName = user?.displayName || "Workspace Owner";
+  const profileEmail = user?.email || "owner@finance.local";
+  const profileInitials = profileName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || "")
+    .join("") || "FM";
+  const budgetPct =
+    totalBudgetAllocated > 0
+      ? Math.min(100, Math.round((totalBudgetSpent / totalBudgetAllocated) * 100))
+      : 0;
+  const budgetRemaining = Math.max(0, totalBudgetAllocated - totalBudgetSpent);
 
   // Initialize active tab from activeWalletId or first wallet
   useEffect(() => {
@@ -139,7 +159,20 @@ export default function ProfilePage() {
   const activeAccount = accountsList.find((a) => a.id === activeAccountTab) || accountsList[0];
 
   const handleExport = () => {
-    setExportNotice(`Exported ${activeAccount.name} financial statement (CSV & PDF).`);
+    if (!activeAccount) return;
+    const rows = [
+      "Date,Amount",
+      ...activeAccount.dataPoints.map((pt) => `${pt.date},${pt.value}`),
+    ];
+    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${activeAccount.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-statement.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    setExportNotice(`Exported ${activeAccount.name} statement (CSV).`);
     setTimeout(() => setExportNotice(null), 3500);
   };
 
@@ -186,20 +219,24 @@ export default function ProfilePage() {
 
               {/* Main White Card inside Left Container */}
               <div className="bg-white dark:bg-black rounded-[24px] p-5 border border-[#cbe8d5]/60 dark:border-white/[0.08] shadow-xs">
-                {/* User Avatar, Name, Email, Premium Badge */}
+                {/* User Avatar, Name, Email, Workspace Badge */}
                 <div className="flex items-center gap-3.5">
                   <div className="w-12 h-12 rounded-full bg-[#00c957] flex items-center justify-center text-white font-bold text-sm tracking-wide shrink-0 shadow-md shadow-[#00c957]/20">
-                    ET
+                    {profileInitials}
                   </div>
                   <div className="min-w-0 flex-1">
                     <h2 className="text-base font-bold text-slate-900 dark:text-white truncate leading-tight">
-                      Emily Rose Thompson
+                      {profileName}
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 leading-tight">
-                      emily.thompson@email.com
+                      {profileEmail}
                     </p>
                     <span className="inline-block bg-[#eafaf0] dark:bg-[#00c957]/15 text-[#00c957] text-[10px] font-bold px-2.5 py-0.5 rounded-full mt-1.5 border border-[#00c957]/25">
-                      Premium
+                      {accountType === "demo"
+                        ? "Live Demo"
+                        : accountType === "group_family"
+                        ? "Group · Family"
+                        : "Individual"}
                     </span>
                   </div>
                 </div>
@@ -211,22 +248,22 @@ export default function ProfilePage() {
                       Monthly Budget
                     </span>
                     <span className="font-extrabold text-slate-900 dark:text-white">
-                      {currencySymbol}2,345.67 / {currencySymbol}3,500
+                      {currencySymbol}{totalBudgetSpent.toLocaleString()} / {currencySymbol}{totalBudgetAllocated.toLocaleString()}
                     </span>
                   </div>
 
-                  {/* Progress Bar (67%) */}
+                  {/* Progress Bar */}
                   <div className="w-full h-2.5 bg-slate-200/90 dark:bg-white/10 rounded-full overflow-hidden my-3">
                     <div
                       className="h-full bg-[#00c957] rounded-full transition-all duration-1000 ease-out"
-                      style={{ width: "67%" }}
+                      style={{ width: `${budgetPct}%` }}
                     />
                   </div>
 
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-[#00c957]">67% spent</span>
+                    <span className="font-bold text-[#00c957]">{budgetPct}% spent</span>
                     <span className="font-medium text-slate-500 dark:text-slate-400">
-                      {currencySymbol}1,154.33 remaining
+                      {currencySymbol}{budgetRemaining.toLocaleString()} remaining
                     </span>
                   </div>
                 </div>
