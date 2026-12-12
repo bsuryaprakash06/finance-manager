@@ -672,7 +672,6 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
   const canSyncBackend = Boolean(user?.isLoggedIn && accountType !== "demo");
   const storageScope =
     accountType === "demo" ? `demo_${demoSubMode}` : `${accountType}_${user?.email || "local"}`;
-  const scopedKey = (base: string) => `${base}:${storageScope}`;
 
   // Hydrate scoped localStorage first, then overlay authenticated Supabase backend data
   useEffect(() => {
@@ -681,7 +680,7 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
 
     const readScoped = <T,>(baseKey: string, fallback: T): T => {
       try {
-        const raw = localStorage.getItem(scopedKey(baseKey));
+        const raw = localStorage.getItem(`${baseKey}:${storageScope}`);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) return parsed as T;
@@ -775,42 +774,42 @@ export function FinanceDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(scopedKey(STORAGE_BUDGETS_KEY), JSON.stringify(budgets));
+      localStorage.setItem(`${STORAGE_BUDGETS_KEY}:${storageScope}`, JSON.stringify(budgets));
     } catch {}
   }, [budgets, loadedScope, storageScope]);
 
   useEffect(() => {
     if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(scopedKey(STORAGE_BILLS_KEY), JSON.stringify(bills));
+      localStorage.setItem(`${STORAGE_BILLS_KEY}:${storageScope}`, JSON.stringify(bills));
     } catch {}
   }, [bills, loadedScope, storageScope]);
 
   useEffect(() => {
     if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(scopedKey(STORAGE_LOANS_KEY), JSON.stringify(loans));
+      localStorage.setItem(`${STORAGE_LOANS_KEY}:${storageScope}`, JSON.stringify(loans));
     } catch {}
   }, [loans, loadedScope, storageScope]);
 
   useEffect(() => {
     if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(scopedKey(STORAGE_WALLETS_KEY), JSON.stringify(wallets));
+      localStorage.setItem(`${STORAGE_WALLETS_KEY}:${storageScope}`, JSON.stringify(wallets));
     } catch {}
   }, [wallets, loadedScope, storageScope]);
 
   useEffect(() => {
     if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(scopedKey(STORAGE_WALLET_TXS_KEY), JSON.stringify(walletTransactions));
+      localStorage.setItem(`${STORAGE_WALLET_TXS_KEY}:${storageScope}`, JSON.stringify(walletTransactions));
     } catch {}
   }, [walletTransactions, loadedScope, storageScope]);
 
   useEffect(() => {
     if (loadedScope !== storageScope) return;
     try {
-      localStorage.setItem(scopedKey(STORAGE_GOALS_KEY), JSON.stringify(goals));
+      localStorage.setItem(`${STORAGE_GOALS_KEY}:${storageScope}`, JSON.stringify(goals));
     } catch {}
   }, [goals, loadedScope, storageScope]);
 
