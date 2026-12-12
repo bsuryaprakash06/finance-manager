@@ -9,23 +9,27 @@ export interface CurrencyConfig {
   symbol: string;
   name: string;
   locale: string;
+  rateFromINR: number;
 }
 
 export const CURRENCIES: Record<CurrencyCode, CurrencyConfig> = {
-  INR: { code: "INR", symbol: "₹", name: "Indian Rupee", locale: "en-US" },
-  USD: { code: "USD", symbol: "$", name: "US Dollar", locale: "en-US" },
-  EUR: { code: "EUR", symbol: "€", name: "Euro", locale: "en-US" },
-  GBP: { code: "GBP", symbol: "£", name: "British Pound", locale: "en-US" },
-  JPY: { code: "JPY", symbol: "¥", name: "Japanese Yen", locale: "en-US" },
-  AED: { code: "AED", symbol: "د.إ", name: "UAE Dirham", locale: "en-US" },
-  CAD: { code: "CAD", symbol: "CA$", name: "Canadian Dollar", locale: "en-US" },
-  AUD: { code: "AUD", symbol: "AU$", name: "Australian Dollar", locale: "en-US" },
+  INR: { code: "INR", symbol: "₹", name: "Indian Rupee", locale: "en-US", rateFromINR: 1 },
+  USD: { code: "USD", symbol: "$", name: "US Dollar", locale: "en-US", rateFromINR: 0.012 },
+  EUR: { code: "EUR", symbol: "€", name: "Euro", locale: "en-US", rateFromINR: 0.011 },
+  GBP: { code: "GBP", symbol: "£", name: "British Pound", locale: "en-US", rateFromINR: 0.0095 },
+  JPY: { code: "JPY", symbol: "¥", name: "Japanese Yen", locale: "en-US", rateFromINR: 1.82 },
+  AED: { code: "AED", symbol: "د.إ", name: "UAE Dirham", locale: "en-US", rateFromINR: 0.044 },
+  CAD: { code: "CAD", symbol: "CA$", name: "Canadian Dollar", locale: "en-US", rateFromINR: 0.0165 },
+  AUD: { code: "AUD", symbol: "AU$", name: "Australian Dollar", locale: "en-US", rateFromINR: 0.0185 },
 };
 
 interface CurrencyContextType {
   currency: CurrencyCode;
   currencySymbol: string;
   currencyConfig: CurrencyConfig;
+  convertEnabled: boolean;
+  setConvertEnabled: (enabled: boolean) => void;
+  convertAmount: (amount: number) => number;
   setCurrency: (code: CurrencyCode) => void;
   formatCurrency: (amount: number, minDecimals?: number, maxDecimals?: number) => string;
 }
@@ -34,21 +38,30 @@ const CurrencyContext = createContext<CurrencyContextType>({
   currency: "INR",
   currencySymbol: "₹",
   currencyConfig: CURRENCIES.INR,
+  convertEnabled: false,
+  setConvertEnabled: () => {},
+  convertAmount: (amount) => amount,
   setCurrency: () => {},
   formatCurrency: (amount) => `₹${amount.toFixed(2)}`,
 });
 
 const STORAGE_KEY = "preferred_currency";
+const FX_STORAGE_KEY = "preferred_currency_fx";
 const EVENT_NAME = "finance_currency_change";
 
 export function CurrencyProvider({ children }: { children: ReactNode }) {
   const [currency, setCurrencyState] = useState<CurrencyCode>("INR");
+  const [convertEnabled, setConvertEnabledState] = useState<boolean>(false);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY) as CurrencyCode;
       if (saved && CURRENCIES[saved]) {
         setCurrencyState(saved);
+      }
+      const savedFx = localStorage.getItem(FX_STORAGE_KEY);
+      if (savedFx === "true") {
+        setConvertEnabledState(true);
       }
     } catch {
       // ignore
@@ -64,6 +77,9 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     const handleStorageEvent = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY && e.newValue && CURRENCIES[e.newValue as CurrencyCode]) {
         setCurrencyState(e.newValue as CurrencyCode);
+      }
+      if (e.key === FX_STORAGE_KEY) {
+        setConvertEnabledState(e.newValue === "true");
       }
     };
 
@@ -87,18 +103,33 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const setConvertEnabled = (enabled: boolean) => {
+    setConvertEnabledState(enabled);
+    try {
+      localStorage.setItem(FX_STORAGE_KEY, enabled ? "true" : "false");
+    } catch {
+      // ignore
+    }
+  };
+
   const currencyConfig = CURRENCIES[currency] || CURRENCIES.INR;
   const currencySymbol = currencyConfig.symbol;
 
+  const convertAmount = (amount: number) => {
+    if (!convertEnabled) return amount;
+    return amount * currencyConfig.rateFromINR;
+  };
+
   const formatCurrency = (amount: number, minDecimals = 2, maxDecimals = 2) => {
+    const val = convertAmount(amount);
     try {
-      const formatted = amount.toLocaleString(currencyConfig.locale, {
+      const formatted = val.toLocaleString(currencyConfig.locale, {
         minimumFractionDigits: minDecimals,
         maximumFractionDigits: maxDecimals,
       });
       return `${currencySymbol}${formatted}`;
     } catch {
-      return `${currencySymbol}${amount.toFixed(minDecimals)}`;
+      return `${currencySymbol}${val.toFixed(minDecimals)}`;
     }
   };
 
@@ -108,6 +139,9 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
         currency,
         currencySymbol,
         currencyConfig,
+        convertEnabled,
+        setConvertEnabled,
+        convertAmount,
         setCurrency,
         formatCurrency,
       }}

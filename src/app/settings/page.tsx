@@ -25,7 +25,8 @@ export default function SettingsPage() {
   const [passwordNotice, setPasswordNotice] = useState(false);
 
   // Global Currency State
-  const { currency, setCurrency, currencySymbol } = useCurrency();
+  const { currency, setCurrency, currencySymbol, convertEnabled, setConvertEnabled, formatCurrency } =
+    useCurrency();
 
   // Form states (persisted in localStorage)
   const [language, setLanguage] = useState("English (US)");
@@ -155,15 +156,36 @@ export default function SettingsPage() {
                               : `${currency}`}
                           </span>
                           <p className="text-[11px] text-muted-foreground">
-                            {currency === "INR"
-                              ? "Indian Currency • Standard notation: ₹1,00,000.00"
-                              : "Standard international notation and regional currency format"}
+                            Preview (10,000 base): {formatCurrency(10000)}
                           </p>
                         </div>
                       </div>
                       <span className="text-[11px] font-bold text-[#00c957] bg-[#00c957]/10 px-2.5 py-1 rounded-full border border-[#00c957]/20">
                         Active Currency
                       </span>
+                    </div>
+
+                    {/* FX Conversion Toggle */}
+                    <div className="mt-3 p-3.5 rounded-2xl bg-[#0a180e] border border-white/[0.06] flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-semibold text-white">Convert Amounts with FX Rates</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          When enabled, converts base INR amounts into {currency} using reference rates
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setConvertEnabled(!convertEnabled)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          convertEnabled ? "bg-[#00c957]" : "bg-neutral-800"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-black transition-transform ${
+                            convertEnabled ? "translate-x-6" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
                     </div>
                   </div>
 
