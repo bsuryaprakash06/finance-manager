@@ -29,6 +29,7 @@ import {
   ChevronDown,
   Database,
   Copy,
+  Upload,
 } from "lucide-react";
 
 export default function WalletsPage() {
@@ -58,7 +59,69 @@ export default function WalletsPage() {
   const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
   const [isCardsOpen, setIsCardsOpen] = useState(false);
   const [isBillsOpen, setIsBillsOpen] = useState(false);
+  const [isCsvOpen, setIsCsvOpen] = useState(false);
+  const [csvText, setCsvText] = useState("Title,Amount,Type,Category\nSalary Bonus,1250,income,Salary\nCoffee Shop,18.50,expense,Food");
+  const [csvWalletId, setCsvWalletId] = useState("");
+  const [csvError, setCsvError] = useState("");
   const [toastMessage, setToastMessage] = useState("");
+
+  const handleImportCsv = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCsvError("");
+    const targetId = csvWalletId || activeWalletId || wallets[0]?.id;
+    if (!targetId) {
+      setCsvError("Please select a target wallet.");
+      return;
+    }
+
+    const lines = csvText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      setCsvError("Paste or upload at least one CSV row.");
+      return;
+    }
+
+    const startIdx = lines[0].toLowerCase().includes("amount") ? 1 : 0;
+    const seen = new Set(walletTransactions.map((t) => `${t.title.toLowerCase()}|${t.amount}`));
+    let imported = 0;
+    let skipped = 0;
+
+    for (let i = startIdx; i < lines.length; i++) {
+      const cols = lines[i].split(",").map((c) => c.trim());
+      if (cols.length < 2) continue;
+      // Support Title,Amount,Type,Category OR Date,Title,Amount,Type,Category
+      const hasDatePrefix = !isNaN(Date.parse(cols[0])) && cols.length >= 3;
+      const title = hasDatePrefix ? cols[1] : cols[0];
+      const rawAmt = parseFloat(hasDatePrefix ? cols[2] : cols[1]);
+      const rawType = (hasDatePrefix ? cols[3] : cols[2])?.toLowerCase() || (rawAmt < 0 ? "expense" : "income");
+      const category = (hasDatePrefix ? cols[4] : cols[3]) || "Imported CSV";
+
+      const amount = Math.abs(rawAmt);
+      if (!title || !Number.isFinite(amount) || amount <= 0) continue;
+
+      const sig = `${title.toLowerCase()}|${amount}`;
+      if (seen.has(sig)) {
+        skipped++;
+        continue;
+      }
+      seen.add(sig);
+
+      if (rawType === "expense" || rawAmt < 0) {
+        const res = withdrawFromWallet(targetId, amount, title, `Imported (${category})`);
+        if (res.ok) imported++;
+        else skipped++;
+      } else {
+        depositToWallet(targetId, amount, `${title} (${category})`);
+        imported++;
+      }
+    }
+
+    setIsCsvOpen(false);
+    setToastMessage(`CSV Import: ${imported} imported, ${skipped} skipped.`);
+    setTimeout(() => setToastMessage(""), 3500);
+  };
 
   // Period selector state
   const [selectedPeriod, setSelectedPeriod] = useState("November 2026");
@@ -446,6 +509,19 @@ export default function WalletsPage() {
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCsvWalletId(activeWalletId || wallets[0]?.id || "");
+                  setCsvError("");
+                  setIsCsvOpen(true);
+                }}
+                className="flex items-center gap-2 bg-black border border-white/[0.08] hover:border-white/20 text-white font-semibold text-xs px-4 py-2 rounded-full transition-all cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#00c957]" />
+                <span>Import CSV</span>
+              </button>
 
               <button
                 type="button"
@@ -1806,6 +1882,92 @@ export default function WalletsPage() {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* CSV Statement Import Modal */}
+      {isCsvOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in-0 duration-200">
+          <div className="bg-[#050505] border border-white/10 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Upload className="w-4 h-4 text-[#00c957]" />
+                  Import CSV Bank Statement
+                </h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Format: Title,Amount,Type,Category (or Date,Title,Amount,Type,Category)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCsvOpen(false)}
+                className="p-2 rounded-xl text-muted-foreground hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleImportCsv} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-white mb-1.5">Target Wallet</label>
+                <select
+                  value={csvWalletId || activeWalletId || wallets[0]?.id || ""}
+                  onChange={(e) => setCsvWalletId(e.target.value)}
+                  className="w-full bg-[#0a180e] border border-white/[0.08] focus:border-[#00c957] rounded-2xl px-4 py-2.5 text-xs text-white outline-none"
+                >
+                  {wallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({currencySymbol}{w.balance.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-white mb-1.5">Upload .CSV File</label>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const txt = await file.text();
+                    setCsvText(txt);
+                  }}
+                  className="w-full text-xs text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-[#00c957]/15 file:text-[#00c957] hover:file:bg-[#00c957]/25"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-white mb-1.5">CSV Data Preview / Paste</label>
+                <textarea
+                  rows={5}
+                  value={csvText}
+                  onChange={(e) => setCsvText(e.target.value)}
+                  className="w-full bg-[#0a180e] border border-white/[0.08] focus:border-[#00c957] rounded-2xl px-4 py-2.5 text-xs font-mono text-white outline-none"
+                />
+              </div>
+
+              {csvError && <p className="text-xs text-rose-400">{csvError}</p>}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsCsvOpen(false)}
+                  className="px-4 py-2 rounded-full text-xs font-semibold text-muted-foreground hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-[#00c957] hover:bg-[#00b04c] text-black font-bold text-xs cursor-pointer"
+                >
+                  Import Rows (Deduplicated)
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
