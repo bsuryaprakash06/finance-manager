@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import { useCurrency } from "@/context/CurrencyContext";
+import { useAuth } from "@/context/AuthContext";
 import {
   Share2,
   Copy,
@@ -17,8 +18,13 @@ import {
 
 export default function ReferralsPage() {
   const { currencySymbol } = useCurrency();
+  const { user } = useAuth();
   const [copied, setCopied] = useState(false);
-  const referralCode = "FINANCE-SHANE-2026";
+  const handleSlug = (user?.displayName || "OWNER")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "")
+    .slice(0, 10) || "OWNER";
+  const referralCode = `FINANCE-${handleSlug}-2026`;
   const referralUrl = `https://financemanager.io/join?ref=${referralCode}`;
 
   const copyToClipboard = () => {

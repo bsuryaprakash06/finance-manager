@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import { useCurrency } from "@/context/CurrencyContext";
@@ -34,6 +34,17 @@ const faqs = [
   },
 ];
 
+interface SupportTicket {
+  id: string;
+  category: string;
+  subject: string;
+  message: string;
+  createdAt: string;
+  status: "Open" | "Resolved";
+}
+
+const TICKETS_STORAGE_KEY = "finance_support_tickets_v1";
+
 export default function SupportPage() {
   const { currencySymbol } = useCurrency();
   const [openIdx, setOpenIdx] = useState<number | null>(0);
@@ -41,7 +52,20 @@ export default function SupportPage() {
   const [ticketCategory, setTicketCategory] = useState("Billing & Transactions");
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketMessage, setTicketMessage] = useState("");
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(TICKETS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setTickets(parsed);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const filteredFaqs = faqs.filter((f) => {
     const q = faqQuery.trim().toLowerCase();
@@ -51,6 +75,21 @@ export default function SupportPage() {
 
   const handleSubmitTicket = (e: React.FormEvent) => {
     e.preventDefault();
+    const newTicket: SupportTicket = {
+      id: `TKT-${Math.floor(1000 + Math.random() * 9000)}`,
+      category: ticketCategory,
+      subject: ticketSubject.trim(),
+      message: ticketMessage.trim(),
+      createdAt: new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+      status: "Open",
+    };
+    const nextTickets = [newTicket, ...tickets];
+    setTickets(nextTickets);
+    try {
+      localStorage.setItem(TICKETS_STORAGE_KEY, JSON.stringify(nextTickets));
+    } catch {
+      // ignore
+    }
     setSubmitted(true);
     setTicketSubject("");
     setTicketMessage("");
@@ -265,6 +304,33 @@ export default function SupportPage() {
               </form>
             </div>
           </div>
+
+          {tickets.length > 0 && (
+            <div className="bg-black border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-sm">
+              <h3 className="text-base font-semibold text-white mb-4">Your Submitted Tickets</h3>
+              <div className="space-y-3">
+                {tickets.map((t) => (
+                  <div
+                    key={t.id}
+                    className="p-4 rounded-2xl bg-[#0a180e] border border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 text-xs font-bold text-white">
+                        <span className="text-[#00c957] font-mono">{t.id}</span>
+                        <span>{t.subject}</span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        {t.category} • {t.createdAt}
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#00c957]/15 text-[#00c957] border border-[#00c957]/25 w-fit">
+                      {t.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </main>
       </div>
     </div>
