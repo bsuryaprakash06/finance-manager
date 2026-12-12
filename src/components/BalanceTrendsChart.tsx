@@ -1,36 +1,59 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import { ArrowUp } from "lucide-react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import { ArrowUp, ArrowDown } from "lucide-react";
 import { useCurrency } from "@/context/CurrencyContext";
+import { useFinanceData } from "@/context/FinanceDataContext";
 
 interface DataPoint {
   date: string;
   value: number;
 }
 
-const dataPoints: DataPoint[] = [
-  { date: "4 Jan", value: 15 },
-  { date: "5 Jan", value: 92 },
-  { date: "6 Jan", value: 85 },
-  { date: "7 Jan", value: 142 },
-  { date: "8 Jan", value: 128 },
-  { date: "9 Jan", value: 198 },
-  { date: "10 Jan", value: 115 },
-  { date: "11 Jan", value: 148 },
-  { date: "12 Jan", value: 136 },
-  { date: "13 Jan", value: 195 },
-  { date: "15 Jan", value: 312 },
-];
+const FALLBACK_WEIGHTS = [0.62, 0.71, 0.68, 0.78, 0.75, 0.86, 0.79, 0.88, 0.84, 0.93, 1.0];
 
 export default function BalanceTrendsChart() {
   const { currencySymbol } = useCurrency();
+  const { totalWalletsBalance, walletTransactions } = useFinanceData();
   const [hoveredPoint, setHoveredPoint] = useState<DataPoint | null>(null);
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [hoverY, setHoverY] = useState<number | null>(null);
   const [mounted, setMounted] = useState(false);
   const pathRef = useRef<SVGPathElement>(null);
   const [pathLength, setPathLength] = useState(1200);
+
+  const dataPoints: DataPoint[] = useMemo(() => {
+    const currentK = Math.max(1, Math.round(totalWalletsBalance / 1000));
+    const nonTransfer = walletTransactions
+      .filter((tx) => tx.txType !== "transfer" && Number.isFinite(tx.amount))
+      .slice(0, 10);
+
+    if (nonTransfer.length >= 3) {
+      let running = totalWalletsBalance;
+      const reversed: DataPoint[] = [{ date: "Now", value: Math.max(0, Math.round(running / 1000)) }];
+      for (let i = 0; i < nonTransfer.length; i++) {
+        const tx = nonTransfer[i];
+        const signed = tx.isExpense || tx.txType === "expense" ? -tx.amount : tx.amount;
+        running = Math.max(0, running - signed);
+        reversed.push({
+          date: tx.time && tx.time !== "Just now" ? tx.time.split(",")[0] : `T-${i + 1}`,
+          value: Math.round(running / 1000),
+        });
+      }
+      return reversed.reverse();
+    }
+
+    const labels = ["D-10", "D-9", "D-8", "D-7", "D-6", "D-5", "D-4", "D-3", "D-2", "D-1", "Now"];
+    return labels.map((label, idx) => ({
+      date: label,
+      value: Math.max(1, Math.round(currentK * FALLBACK_WEIGHTS[idx])),
+    }));
+  }, [totalWalletsBalance, walletTransactions]);
+
+  const firstVal = dataPoints[0]?.value || 1;
+  const lastVal = dataPoints[dataPoints.length - 1]?.value || 0;
+  const pctChange = firstVal > 0 ? ((lastVal - firstVal) / firstVal) * 100 : 0;
+  const isUp = pctChange >= 0;
 
   const svgWidth = 600;
   const svgHeight = 260;
@@ -41,10 +64,12 @@ export default function BalanceTrendsChart() {
 
   const chartWidth = svgWidth - paddingLeft - paddingRight;
   const chartHeight = svgHeight - paddingTop - paddingBottom;
-  const maxY = 320;
+  const rawMax = Math.max(80, ...dataPoints.map((p) => p.value));
+  const maxY = Math.ceil((rawMax * 1.15) / 40) * 40;
+  const yTicks = [maxY, Math.round(maxY * 0.75), Math.round(maxY * 0.5), Math.round(maxY * 0.25), 0];
 
   const coordinates = dataPoints.map((pt, index) => {
-    const x = paddingLeft + (index / (dataPoints.length - 1)) * chartWidth;
+    const x = paddingLeft + (index / Math.max(1, dataPoints.length - 1)) * chartWidth;
     const y = paddingTop + chartHeight - (pt.value / maxY) * chartHeight;
     return { x, y, pt };
   });
@@ -66,30 +91,26 @@ export default function BalanceTrendsChart() {
   };
 
   const linePath = generateSmoothPath(coordinates);
-  const areaPath = `${linePath} L ${coordinates[coordinates.length - 1].x} ${
-    paddingTop + chartHeight
-  } L ${coordinates[0].x} ${paddingTop + chartHeight} Z`;
-
-  const yTicks = [320, 240, 160, 80, 0];
+  const areaPath =
+    coordinates.length > 0
+      ? `${linePath} L ${coordinates[coordinates.length - 1].x} ${paddingTop + chartHeight} L ${coordinates[0].x} ${paddingTop + chartHeight} Z`
+      : "";
 
   useEffect(() => {
     if (pathRef.current) {
       const len = pathRef.current.getTotalLength();
       setPathLength(len);
     }
-    // Trigger smooth draw-in animation
     const timer = setTimeout(() => {
       setMounted(true);
     }, 100);
     return () => clearTimeout(timer);
-  }, []);
+  }, [linePath]);
 
-  // Handle mouse movement over chart area to track curve
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const svgRelativeX = ((e.clientX - rect.left) / rect.width) * svgWidth;
 
-    // Find nearest point
     let closest = coordinates[0];
     let minDiff = Infinity;
     for (const coord of coordinates) {
@@ -100,7 +121,7 @@ export default function BalanceTrendsChart() {
       }
     }
 
-    if (minDiff < 45) {
+    if (closest && minDiff < 45) {
       setHoveredPoint(closest.pt);
       setHoverX(closest.x);
       setHoverY(closest.y);
@@ -124,13 +145,19 @@ export default function BalanceTrendsChart() {
         <div>
           <h2 className="text-sm font-semibold text-white">Balance Trends</h2>
           <div className="text-2xl sm:text-3xl font-bold text-[#00c957] tracking-tight mt-1">
-            {currencySymbol}221,478
+            {currencySymbol}{Math.round(totalWalletsBalance).toLocaleString()}
           </div>
         </div>
-        <div className="flex items-center gap-1 text-xs font-semibold text-[#00c957] bg-[#00c957]/10 px-3 py-1 rounded-full border border-[#00c957]/20">
-          <span className="text-muted-foreground font-normal mr-1">Last Month</span>
-          <ArrowUp className="w-3.5 h-3.5 stroke-[2.5]" />
-          <span>12.25%</span>
+        <div
+          className={`flex items-center gap-1 text-xs font-semibold px-3 py-1 rounded-full border ${
+            isUp
+              ? "text-[#00c957] bg-[#00c957]/10 border-[#00c957]/20"
+              : "text-rose-400 bg-rose-500/10 border-rose-500/20"
+          }`}
+        >
+          <span className="text-muted-foreground font-normal mr-1">Trend</span>
+          {isUp ? <ArrowUp className="w-3.5 h-3.5 stroke-[2.5]" /> : <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />}
+          <span>{Math.abs(pctChange).toFixed(1)}%</span>
         </div>
       </div>
 
@@ -157,7 +184,6 @@ export default function BalanceTrendsChart() {
             </filter>
           </defs>
 
-          {/* Grid lines and Y-axis labels */}
           {yTicks.map((tick) => {
             const y = paddingTop + chartHeight - (tick / maxY) * chartHeight;
             return (
@@ -168,7 +194,7 @@ export default function BalanceTrendsChart() {
                   textAnchor="end"
                   className="fill-[#526658] text-[10px] font-medium"
                 >
-                  {tick}
+                  {tick}k
                 </text>
                 <line
                   x1={paddingLeft}
@@ -183,7 +209,6 @@ export default function BalanceTrendsChart() {
             );
           })}
 
-          {/* Area fill - Fades in smoothly after line reaches path */}
           <path
             d={areaPath}
             fill="url(#balanceGradient)"
@@ -193,7 +218,6 @@ export default function BalanceTrendsChart() {
             }}
           />
 
-          {/* Trend line - Traces from Origin to End over 2 seconds */}
           <path
             ref={pathRef}
             d={linePath}
@@ -209,7 +233,6 @@ export default function BalanceTrendsChart() {
             }}
           />
 
-          {/* Vertical Tracking Guide Line on Hover */}
           {hoverX !== null && (
             <line
               x1={hoverX}
@@ -223,10 +246,8 @@ export default function BalanceTrendsChart() {
             />
           )}
 
-          {/* Hover Pulsing Indicator Ring & Glow Dot */}
           {hoverX !== null && hoverY !== null && (
             <g className="transition-all duration-150 ease-out">
-              {/* Outer pulsing ripple circle */}
               <circle
                 cx={hoverX}
                 cy={hoverY}
@@ -235,7 +256,6 @@ export default function BalanceTrendsChart() {
                 opacity="0.25"
                 className="animate-ping"
               />
-              {/* Solid dot */}
               <circle
                 cx={hoverX}
                 cy={hoverY}
@@ -248,19 +268,10 @@ export default function BalanceTrendsChart() {
             </g>
           )}
 
-          {/* Invisible interactive hit targets */}
-          {coordinates.map(({ x, y, pt }, index) => (
-            <circle
-              key={index}
-              cx={x}
-              cy={y}
-              r="14"
-              fill="transparent"
-              className="cursor-pointer"
-            />
+          {coordinates.map(({ x, y }, index) => (
+            <circle key={index} cx={x} cy={y} r="14" fill="transparent" className="cursor-pointer" />
           ))}
 
-          {/* X-axis labels */}
           {coordinates.map(({ x, pt }, index) => (
             <text
               key={index}
@@ -268,9 +279,7 @@ export default function BalanceTrendsChart() {
               y={svgHeight - 12}
               textAnchor="middle"
               className={`text-[10px] font-medium transition-colors duration-200 ${
-                hoveredPoint?.date === pt.date
-                  ? "fill-[#00c957] font-bold"
-                  : "fill-[#526658]"
+                hoveredPoint?.date === pt.date ? "fill-[#00c957] font-bold" : "fill-[#526658]"
               }`}
             >
               {pt.date}
@@ -278,7 +287,6 @@ export default function BalanceTrendsChart() {
           ))}
         </svg>
 
-        {/* Floating Tooltip following Cursor */}
         {hoveredPoint && hoverX !== null && hoverY !== null && (
           <div
             className="absolute bg-[#0f1d14]/95 border border-[#00c957]/40 text-white text-xs px-3.5 py-2 rounded-2xl shadow-2xl backdrop-blur pointer-events-none transition-all duration-150 ease-out -translate-x-1/2 -translate-y-full mb-3"

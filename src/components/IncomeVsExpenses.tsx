@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useCurrency } from "@/context/CurrencyContext";
+import { useFinanceData } from "@/context/FinanceDataContext";
 
 interface MonthData {
   month: string;
@@ -9,7 +10,7 @@ interface MonthData {
   expenses: number;
 }
 
-const data: MonthData[] = [
+const BASELINE_MONTHS: MonthData[] = [
   { month: "Jan", income: 4.8, expenses: 3.9 },
   { month: "Feb", income: 6.2, expenses: 5.5 },
   { month: "Mar", income: 4.6, expenses: 3.7 },
@@ -26,7 +27,8 @@ const data: MonthData[] = [
 
 export default function IncomeVsExpenses() {
   const { currencySymbol } = useCurrency();
-  const [hovered, setHovered] = useState<{ month: string; income: number; expenses: number } | null>(null);
+  const { walletTransactions } = useFinanceData();
+  const [hovered, setHovered] = useState<MonthData | null>(null);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -35,6 +37,25 @@ export default function IncomeVsExpenses() {
     }, 200);
     return () => clearTimeout(timer);
   }, []);
+
+  const data: MonthData[] = useMemo(() => {
+    const currentMonthIdx = new Date().getMonth();
+    const monthlyTotals = BASELINE_MONTHS.map((m) => ({ ...m }));
+
+    walletTransactions.forEach((tx) => {
+      if (tx.txType === "transfer" || !Number.isFinite(tx.amount)) return;
+      const parsed = new Date(tx.time);
+      const monthIdx = isNaN(parsed.getTime()) ? currentMonthIdx : parsed.getMonth();
+      const amountK = Math.round((tx.amount / 1000) * 10) / 10;
+      if (tx.isExpense || tx.txType === "expense") {
+        monthlyTotals[monthIdx].expenses = Math.round((monthlyTotals[monthIdx].expenses + amountK) * 10) / 10;
+      } else {
+        monthlyTotals[monthIdx].income = Math.round((monthlyTotals[monthIdx].income + amountK) * 10) / 10;
+      }
+    });
+
+    return monthlyTotals;
+  }, [walletTransactions]);
 
   const svgWidth = 520;
   const svgHeight = 220;
@@ -45,8 +66,9 @@ export default function IncomeVsExpenses() {
 
   const chartWidth = svgWidth - paddingLeft - paddingRight;
   const chartHeight = svgHeight - paddingTop - paddingBottom;
-  const maxY = 8;
-  const yTicks = [8, 6, 4, 2, 0];
+  const maxVal = Math.max(8, ...data.map((d) => Math.max(d.income, d.expenses)));
+  const maxY = Math.ceil(maxVal / 4) * 4;
+  const yTicks = [maxY, Math.round(maxY * 0.75), Math.round(maxY * 0.5), Math.round(maxY * 0.25), 0];
 
   const barWidth = 7;
   const barGap = 3;
@@ -104,7 +126,7 @@ export default function IncomeVsExpenses() {
           {data.map((item, idx) => {
             const groupX =
               paddingLeft +
-              (idx / (data.length - 1)) * (chartWidth - groupWidth);
+              (idx / Math.max(1, data.length - 1)) * (chartWidth - groupWidth);
 
             const targetIncomeH = (item.income / maxY) * chartHeight;
             const targetIncomeY = paddingTop + chartHeight - targetIncomeH;
@@ -114,8 +136,7 @@ export default function IncomeVsExpenses() {
 
             const baseZeroY = paddingTop + chartHeight;
             const centerX = groupX + groupWidth / 2;
-
-            const staggerDelay = idx * 55;
+            const staggerDelay = idx * 45;
 
             return (
               <g
@@ -124,7 +145,6 @@ export default function IncomeVsExpenses() {
                 onMouseEnter={() => setHovered(item)}
                 onMouseLeave={() => setHovered(null)}
               >
-                {/* Income Bar (Green) - Smooth Grow Animation */}
                 <rect
                   x={groupX}
                   y={mounted ? targetIncomeY : baseZeroY}
@@ -138,7 +158,6 @@ export default function IncomeVsExpenses() {
                   }}
                 />
 
-                {/* Expenses Bar (Dark) - Smooth Grow Animation */}
                 <rect
                   x={groupX + barWidth + barGap}
                   y={mounted ? targetExpensesY : baseZeroY}
@@ -152,7 +171,6 @@ export default function IncomeVsExpenses() {
                   }}
                 />
 
-                {/* Month Label */}
                 <text
                   x={centerX}
                   y={svgHeight - 10}
