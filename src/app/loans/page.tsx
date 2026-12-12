@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import { useCurrency } from "@/context/CurrencyContext";
+import { useAuth } from "@/context/AuthContext";
 import { useFinanceData, LoanRecord, LoanType as RecordType } from "@/context/FinanceDataContext";
+import { computeAmortizationSchedule, AmortizationScheduleResult } from "@/lib/finance/math";
 import {
   Landmark,
   Plus,
@@ -29,17 +31,56 @@ import {
   UserMinus,
   Coins,
   Edit3,
+  Calculator,
 } from "lucide-react";
 
 
 
 export default function LoansPage() {
   const { currencySymbol } = useCurrency();
+  const { user, accountType } = useAuth();
   const { loans: records, addLoan, updateLoan, deleteLoan, payLoan } = useFinanceData();
   const [activeTab, setActiveTab] = useState<"all" | "loans" | "borrowing" | "lending">("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<LoanRecord | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [scheduleRecord, setScheduleRecord] = useState<LoanRecord | null>(null);
+  const [scheduleTenure, setScheduleTenure] = useState(24);
+  const [scheduleResult, setScheduleResult] = useState<AmortizationScheduleResult | null>(null);
+  const [scheduleSource, setScheduleSource] = useState<string>("statistical_fallback");
+
+  const loadAmortizationSchedule = async (rec: LoanRecord, months: number) => {
+    setScheduleRecord(rec);
+    setScheduleTenure(months);
+    const remainingPrincipal = Math.max(1, rec.totalAmount - rec.alreadyPaidAmount);
+
+    if (user?.isLoggedIn && accountType !== "demo") {
+      try {
+        const res = await fetch("/api/loans/amortization", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            principal: remainingPrincipal,
+            interest_rate: rec.interestPercentage,
+            tenure_months: months,
+          }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.data) {
+            setScheduleResult(json.data);
+            setScheduleSource(json.source || "statistical_fallback");
+            return;
+          }
+        }
+      } catch {
+        // fallback locally
+      }
+    }
+
+    setScheduleResult(computeAmortizationSchedule(remainingPrincipal, rec.interestPercentage, months));
+    setScheduleSource("statistical_fallback");
+  };
 
   // Modal Form State
   const [recordType, setRecordType] = useState<RecordType>("loan");
@@ -508,29 +549,44 @@ export default function LoansPage() {
                       </div>
                     </div>
 
-                    {/* Action Button */}
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPaymentModalRecord(item);
-                      }}
-                      className={`w-full py-2.5 rounded-full font-semibold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                        isLoan
-                          ? "bg-[#00c957]/15 hover:bg-[#00c957] text-[#00c957] hover:text-black border border-[#00c957]/30"
-                          : isBorrowing
-                          ? "bg-purple-500/15 hover:bg-purple-500 text-purple-300 hover:text-white border border-purple-500/30"
-                          : "bg-[#06b6d4]/15 hover:bg-[#06b6d4] text-[#22d3ee] hover:text-black border border-[#06b6d4]/30"
-                      }`}
-                    >
-                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                      <span>
-                        {isLoan
-                          ? "Make Loan Payment"
-                          : isBorrowing
-                          ? "Make Debt Payment"
-                          : "Record Received Repayment"}
-                      </span>
-                    </button>
+                    {/* Action Buttons */}
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPaymentModalRecord(item);
+                        }}
+                        className={`flex-1 py-2.5 rounded-full font-semibold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                          isLoan
+                            ? "bg-[#00c957]/15 hover:bg-[#00c957] text-[#00c957] hover:text-black border border-[#00c957]/30"
+                            : isBorrowing
+                            ? "bg-purple-500/15 hover:bg-purple-500 text-purple-300 hover:text-white border border-purple-500/30"
+                            : "bg-[#06b6d4]/15 hover:bg-[#06b6d4] text-[#22d3ee] hover:text-black border border-[#06b6d4]/30"
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>
+                          {isLoan
+                            ? "Make Loan Payment"
+                            : isBorrowing
+                            ? "Make Debt Payment"
+                            : "Record Received Repayment"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          loadAmortizationSchedule(item, 24);
+                        }}
+                        title="View EMI Amortization Schedule"
+                        className="px-3.5 py-2.5 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      >
+                        <Calculator className="w-3.5 h-3.5 text-[#00c957]" />
+                        <span>EMI</span>
+                      </button>
+                    </div>
                   </div>
                 );
               })
@@ -810,7 +866,7 @@ export default function LoansPage() {
             <form onSubmit={handleUpdatePayment} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-white mb-1.5">
-                  Payment Amount ($)
+                  Payment Amount ({currencySymbol})
                 </label>
                 <input
                   type="number"
@@ -845,6 +901,104 @@ export default function LoansPage() {
                 {paymentModalRecord.type === "lending" ? "Confirm Collected Funds" : "Confirm Payment"}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Loan Amortization Schedule Modal */}
+      {scheduleRecord && scheduleResult && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in-0 duration-200">
+          <div className="bg-[#050505] border border-white/[0.12] rounded-3xl p-6 sm:p-8 max-w-2xl w-full shadow-2xl relative max-h-[88vh] flex flex-col">
+            <button
+              onClick={() => setScheduleRecord(null)}
+              className="absolute top-6 right-6 p-2 rounded-full text-muted-foreground hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="mb-4 pr-10">
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <Calculator className="w-5 h-5 text-[#00c957]" />
+                EMI Amortization Schedule
+              </h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                {scheduleRecord.loanType || scheduleRecord.lenderName} • {scheduleRecord.interestPercentage}% APR •{" "}
+                {scheduleSource === "python_ml_service" ? "NumPy Engine" : "Local Calculator"}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-1.5">
+                {[12, 24, 36, 60, 120, 240].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => loadAmortizationSchedule(scheduleRecord, m)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                      scheduleTenure === m
+                        ? "bg-[#00c957] text-black"
+                        : "bg-[#0a180e] text-muted-foreground border border-white/10 hover:text-white"
+                    }`}
+                  >
+                    {m}m
+                  </button>
+                ))}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Monthly EMI:{" "}
+                <strong className="text-[#00c957]">
+                  {currencySymbol}{scheduleResult.monthly_installment.toLocaleString()}
+                </strong>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 mb-4">
+              <div className="p-3 rounded-2xl bg-[#0a180e] border border-white/[0.06] text-xs">
+                <div className="text-[10px] text-muted-foreground">Remaining Principal</div>
+                <div className="font-bold text-white mt-0.5">
+                  {currencySymbol}{scheduleResult.total_principal.toLocaleString()}
+                </div>
+              </div>
+              <div className="p-3 rounded-2xl bg-[#0a180e] border border-white/[0.06] text-xs">
+                <div className="text-[10px] text-muted-foreground">Total Interest</div>
+                <div className="font-bold text-amber-400 mt-0.5">
+                  {currencySymbol}{scheduleResult.total_interest.toLocaleString()}
+                </div>
+              </div>
+              <div className="p-3 rounded-2xl bg-[#0a180e] border border-white/[0.06] text-xs">
+                <div className="text-[10px] text-muted-foreground">Total Payable</div>
+                <div className="font-bold text-[#00c957] mt-0.5">
+                  {currencySymbol}{scheduleResult.total_payable.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto flex-1 border border-white/[0.08] rounded-2xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#0a180e] sticky top-0 text-[11px] text-muted-foreground border-b border-white/[0.08]">
+                  <tr>
+                    <th className="py-2.5 px-3">Month</th>
+                    <th className="py-2.5 px-3">EMI</th>
+                    <th className="py-2.5 px-3">Principal</th>
+                    <th className="py-2.5 px-3">Interest</th>
+                    <th className="py-2.5 px-3 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.05]">
+                  {scheduleResult.schedule.map((row) => (
+                    <tr key={row.month} className="hover:bg-white/[0.02]">
+                      <td className="py-2 px-3 font-medium text-white">#{row.month}</td>
+                      <td className="py-2 px-3 text-white">{currencySymbol}{row.payment.toLocaleString()}</td>
+                      <td className="py-2 px-3 text-[#00c957]">{currencySymbol}{row.principal.toLocaleString()}</td>
+                      <td className="py-2 px-3 text-amber-400">{currencySymbol}{row.interest.toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right text-muted-foreground">
+                        {currencySymbol}{row.remaining_balance.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

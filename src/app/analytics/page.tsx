@@ -6,6 +6,7 @@ import Header from "@/components/Header";
 import { useCurrency } from "@/context/CurrencyContext";
 import { useFinanceData } from "@/context/FinanceDataContext";
 import { useAuth } from "@/context/AuthContext";
+import { detectStatisticalAnomalies, AnomalyItem } from "@/lib/finance/math";
 import {
   BarChart3,
   TrendingUp,
@@ -20,6 +21,7 @@ import {
   Layers,
   RefreshCw,
   AlertCircle,
+  ShieldAlert,
 } from "lucide-react";
 
 interface MonthlyData {
@@ -65,6 +67,8 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forecastError, setForecastError] = useState<string | null>(null);
+  const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
+  const [anomalySource, setAnomalySource] = useState<string>("statistical_fallback");
 
   useEffect(() => {
     const timer = setTimeout(() => setMounted(true), 150);
@@ -135,8 +139,38 @@ export default function AnalyticsPage() {
           setForecastError("Forecast unavailable - using statistical projection");
           setForecastData(buildLocalForecast(activeTxs, totalWalletsBalance));
         }
+
+        try {
+          const anomRes = await fetch("/api/analytics/anomalies", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              transactions: activeTxs.map((t) => ({
+                id: t.id,
+                title: t.title,
+                amount: Number(t.amount) || 0,
+                type: t.txType || (t.isExpense ? "expense" : "income"),
+                category: t.category || "General",
+                date: t.transaction_date || new Date().toISOString().slice(0, 10),
+              })),
+            }),
+          });
+          if (anomRes.ok) {
+            const anomData = await anomRes.json();
+            setAnomalies(anomData?.data?.items || []);
+            setAnomalySource(anomData?.source || "statistical_fallback");
+          } else {
+            setAnomalies(detectStatisticalAnomalies(activeTxs));
+            setAnomalySource("statistical_fallback");
+          }
+        } catch {
+          setAnomalies(detectStatisticalAnomalies(activeTxs));
+          setAnomalySource("statistical_fallback");
+        }
       } else {
         setForecastData(buildLocalForecast(activeTxs, totalWalletsBalance));
+        setAnomalies(detectStatisticalAnomalies(activeTxs));
+        setAnomalySource("statistical_fallback");
       }
 
       computeStatsFromTransactions(activeTxs);
@@ -581,6 +615,52 @@ export default function AnalyticsPage() {
               <span>{forecastError}</span>
             </div>
           )}
+
+          {/* Anomaly Detection Panel */}
+          <div className="bg-black border border-white/[0.08] rounded-3xl p-6 hover:border-white/20 transition-all shadow-sm">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25">
+                  <ShieldAlert className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Unusual Spending &amp; Anomaly Detection</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {anomalySource === "python_ml_service"
+                      ? "IsolationForest ML Model"
+                      : "Statistical IQR / Z-Score Outlier Detector"}
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold px-3 py-1 rounded-full bg-white/5 border border-white/10 text-muted-foreground">
+                {anomalies.length} {anomalies.length === 1 ? "flag detected" : "flags detected"}
+              </span>
+            </div>
+
+            {anomalies.length === 0 ? (
+              <div className="p-4 rounded-2xl bg-[#0a180e] border border-white/[0.06] text-xs text-muted-foreground">
+                No unusual transaction spikes detected across your active transaction history.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {anomalies.map((item, idx) => (
+                  <div
+                    key={item.id || idx}
+                    className="p-4 rounded-2xl bg-amber-950/20 border border-amber-500/30 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">{item.title}</div>
+                      <div className="text-[11px] text-amber-300 mt-0.5">{item.category}</div>
+                      <p className="text-[11px] text-muted-foreground mt-1 leading-relaxed">{item.reason}</p>
+                    </div>
+                    <div className="text-sm font-bold text-amber-400 shrink-0">
+                      {formatCurrency(item.amount)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </main>
       </div>
     </div>
